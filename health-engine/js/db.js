@@ -1,0 +1,273 @@
+/**
+ * Starting Strength Tracker - Supabase Database Sync Layer
+ * Uses the same Supabase project as Uber Engine with dedicated ss_* tables.
+ * Gracefully degrades to localStorage when offline.
+ */
+
+const SUPABASE_URL = "https://doaokmhdfwdwtkwxxksx.supabase.co";
+const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_r_oYKrDrzU-BGgNIerSu9w_DSLnSTLJ";
+
+let client = null;
+let initPromise = null;
+
+function isMissingTableError(error) {
+    if (!error) return false;
+    const msg = String(error.message || '').toLowerCase();
+    const code = String(error.code || '');
+    return (
+        code === '42P01' ||
+        code === 'PGRST205' ||
+        msg.includes('does not exist') ||
+        msg.includes('could not find the table') ||
+        msg.includes('schema cache')
+    );
+}
+
+export async function getDbClient() {
+    if (client) return client;
+    if (typeof window === 'undefined') return null;
+
+    if (!initPromise) {
+        initPromise = (async () => {
+            try {
+                // Prefer UMD global if already loaded by script tag
+                if (window.supabase && typeof window.supabase.createClient === 'function') {
+                    client = window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
+                    return client;
+                }
+                // Otherwise load ESM module dynamically (same CDN as Uber Engine)
+                const mod = await import("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm");
+                if (mod && typeof mod.createClient === 'function') {
+                    client = mod.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
+                    return client;
+                }
+            } catch (err) {
+                console.warn("Supabase unavailable (likely offline):", err.message);
+            }
+            return null;
+        })();
+    }
+
+    const resolved = await initPromise;
+    if (!resolved) {
+        // Allow retry on next sync attempt if previously offline
+        initPromise = null;
+    }
+    return resolved;
+}
+
+export const db = {
+    isMissingTableError,
+
+    async fetchAllData() {
+        const sb = await getDbClient();
+        if (!sb) return { status: 'offline' };
+
+        const [exRes, sessRes, setRes] = await Promise.all([
+            sb.from('ss_exercises').select('*'),
+            sb.from('ss_sessions').select('*').order('session_date', { ascending: false }),
+            sb.from('ss_settings').select('*').eq('id', 'default').maybeSingle()
+        ]);
+
+        const firstErr = exRes.error || sessRes.error || setRes.error;
+        if (firstErr) {
+            if (isMissingTableError(firstErr)) {
+                return { status: 'setup_needed', error: firstErr.message };
+            }
+            return { status: 'error', error: firstErr.message };
+        }
+
+        // Convert rows to local store format
+        const exercises = {};
+        (exRes.data || []).forEach(row => {
+            exercises[row.id] = {
+                id: row.id,
+                name: row.name,
+                startingWeight: Number(row.starting_weight),
+                currentWeight: Number(row.current_weight),
+                increment: Number(row.increment),
+                defaultSets: Number(row.default_sets),
+                defaultReps: Number(row.default_reps),
+                consecutiveFailures: Number(row.consecutive_failures) || 0,
+                updatedAt: row.updated_at
+            };
+        });
+
+        const sessions = (sessRes.data || []).map(row => ({
+            id: row.id,
+            workoutType: row.workout_type,
+            date: row.session_date,
+            totalVolume: Number(row.total_volume) || 0,
+            exercises: Array.isArray(row.exercises) ? row.exercises : [],
+            notes: row.notes || '',
+            isFinished: true
+        }));
+
+        let settings = null;
+        if (setRes.data) {
+            settings = {
+                extraLargeText: Boolean(setRes.data.extra_large_text),
+                restTimerSeconds: Number(setRes.data.rest_timer_seconds) || 180,
+                deloadPercentage: Number(setRes.data.deload_percentage) || 10,
+                maxFailuresBeforeDeload: Number(setRes.data.max_failures_before_deload) || 3,
+                soundEnabled: Boolean(setRes.data.sound_enabled),
+                vibrateEnabled: Boolean(setRes.data.vibrate_enabled),
+                units: setRes.data.units || 'kg'
+            };
+        }
+
+        return {
+            status: 'ok',
+            exercises,
+            sessions,
+            settings
+        };
+    },
+
+    async upsertExercises(exercisesMap) {
+        const sb = await getDbClient();
+        if (!sb) return { status: 'offline' };
+
+        const now = new Date().toISOString();
+        const rows = Object.values(exercisesMap).map(ex => ({
+            id: ex.id,
+            name: ex.name,
+            starting_weight: Number(ex.startingWeight) || 0,
+            current_weight: Number(ex.currentWeight) || 0,
+            increment: Number(ex.increment) || 2.5,
+            default_sets: Number(ex.defaultSets) || 3,
+            default_reps: Number(ex.defaultReps) || 5,
+            consecutive_failures: Number(ex.consecutiveFailures) || 0,
+            updated_at: now
+        }));
+
+        if (rows.length === 0) return { status: 'ok' };
+
+        const { error } = await sb.from('ss_exercises').upsert(rows, { onConflict: 'id' });
+        if (error) {
+            return {
+                status: isMissingTableError(error) ? 'setup_needed' : 'error',
+                error: error.message
+            };
+        }
+        return { status: 'ok' };
+    },
+
+    async upsertExercise(ex) {
+        if (!ex || !ex.id) return { status: 'ok' };
+        return this.upsertExercises({ [ex.id]: ex });
+    },
+
+    async upsertSession(session) {
+        const sb = await getDbClient();
+        if (!sb) return { status: 'offline' };
+
+        const now = new Date().toISOString();
+        const sessionRow = {
+            id: session.id,
+            workout_type: session.workoutType,
+            session_date: session.date,
+            total_volume: Number(session.totalVolume) || 0,
+            exercises: session.exercises || [],
+            notes: session.notes || '',
+            updated_at: now
+        };
+
+        const { error: sessErr } = await sb
+            .from('ss_sessions')
+            .upsert([sessionRow], { onConflict: 'id' });
+
+        if (sessErr) {
+            return {
+                status: isMissingTableError(sessErr) ? 'setup_needed' : 'error',
+                error: sessErr.message
+            };
+        }
+
+        // Also store individual sets in ss_sets for relational querying
+        const setRows = [];
+        (session.exercises || []).forEach((ex, exIdx) => {
+            (ex.sets || []).forEach((s, setIdx) => {
+                setRows.push({
+                    id: `${session.id}_${exIdx + 1}_${setIdx + 1}`,
+                    session_id: session.id,
+                    exercise_id: ex.exerciseId,
+                    exercise_name: ex.name,
+                    exercise_order: exIdx + 1,
+                    set_number: Number(s.setNumber) || (setIdx + 1),
+                    target_reps: Number(s.targetReps) || 5,
+                    actual_reps: Number(s.actualReps) || 0,
+                    weight_kg: Number(s.weight) || 0,
+                    completed: Boolean(s.completed),
+                    is_warmup: Boolean(s.isWarmup),
+                    session_date: session.date
+                });
+            });
+        });
+
+        if (setRows.length > 0) {
+            const { error: setsErr } = await sb
+                .from('ss_sets')
+                .upsert(setRows, { onConflict: 'id' });
+            if (setsErr && !isMissingTableError(setsErr)) {
+                console.warn("Could not sync ss_sets rows:", setsErr.message);
+            }
+        }
+
+        return { status: 'ok' };
+    },
+
+    async deleteSession(sessionId) {
+        const sb = await getDbClient();
+        if (!sb) return { status: 'offline' };
+
+        const { error } = await sb.from('ss_sessions').delete().eq('id', sessionId);
+        if (error) {
+            return {
+                status: isMissingTableError(error) ? 'setup_needed' : 'error',
+                error: error.message
+            };
+        }
+        return { status: 'ok' };
+    },
+
+    async upsertSettings(settings) {
+        const sb = await getDbClient();
+        if (!sb) return { status: 'offline' };
+
+        const row = {
+            id: 'default',
+            extra_large_text: Boolean(settings.extraLargeText),
+            rest_timer_seconds: Number(settings.restTimerSeconds) || 180,
+            deload_percentage: Number(settings.deloadPercentage) || 10,
+            max_failures_before_deload: Number(settings.maxFailuresBeforeDeload) || 3,
+            sound_enabled: Boolean(settings.soundEnabled),
+            vibrate_enabled: Boolean(settings.vibrateEnabled),
+            units: settings.units || 'kg',
+            updated_at: new Date().toISOString()
+        };
+
+        const { error } = await sb.from('ss_settings').upsert([row], { onConflict: 'id' });
+        if (error) {
+            return {
+                status: isMissingTableError(error) ? 'setup_needed' : 'error',
+                error: error.message
+            };
+        }
+        return { status: 'ok' };
+    },
+
+    async clearAllCloudData() {
+        const sb = await getDbClient();
+        if (!sb) return { status: 'offline' };
+
+        const { error } = await sb.from('ss_sessions').delete().neq('id', '');
+        if (error) {
+            return {
+                status: isMissingTableError(error) ? 'setup_needed' : 'error',
+                error: error.message
+            };
+        }
+        return { status: 'ok' };
+    }
+};

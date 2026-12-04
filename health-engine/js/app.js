@@ -4,6 +4,24 @@
 
 import { store, DEFAULT_EXERCISES, WORKOUT_TEMPLATES } from './store.js';
 import { playTimerCompleteBeep, playClickFeedback } from './audio.js';
+import {
+    CurvedScaleDial,
+    BODY_METRICS,
+    BODY_METRIC_ORDER,
+    getNextUnit,
+    getUnitLabel,
+    formatBodyValue,
+    formatBodyDelta
+} from './scale-dial.js';
+
+const PROGRESS_EXERCISES = ['squat', 'bench_press', 'overhead_press', 'deadlift'];
+
+function getLocalDateKey(dateObj = new Date()) {
+    const y = dateObj.getFullYear();
+    const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+    const d = String(dateObj.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+}
 
 class App {
     constructor() {
@@ -12,7 +30,14 @@ class App {
         this.timerInterval = null;
         this.timerRemaining = 180;
         this.timerRunning = false;
-        
+
+        // Body section state
+        this.selectedBodyMetric = 'weight';
+        this.selectedBodyDate = getLocalDateKey();
+        this.bodyDraftValues = {};
+        this.bodyDirtyMetrics = new Set();
+        this.bodyDial = null;
+
         this.init();
     }
 
@@ -210,11 +235,20 @@ class App {
             this.skipRestTimer();
         });
 
-        // Start Set Pop-up Modal Dismiss
-        document.getElementById('btn-dismiss-start-set').addEventListener('click', () => {
-            playClickFeedback();
-            this.closeModal('modal-start-set');
-        });
+        // Apply Suggested Weight button
+        const btnApplySuggested = document.getElementById('btn-apply-suggested');
+        if (btnApplySuggested) {
+            btnApplySuggested.addEventListener('click', () => {
+                playClickFeedback();
+                this.applySuggestedWeight();
+            });
+        }
+
+        // Progress Exercise Details Horizontal Swipe Gesture
+        this.bindProgressSwipeGestures();
+
+        // Body Section Events & Curved Scale Dial
+        this.bindBodyEvents();
 
         // Settings Modal Events
         document.getElementById('btn-toggle-large-text').addEventListener('click', () => {
@@ -301,6 +335,9 @@ class App {
             case 'progress':
                 this.renderProgressView();
                 break;
+            case 'body':
+                this.renderBodyView();
+                break;
             case 'history':
                 this.renderHistoryView();
                 break;
@@ -345,6 +382,22 @@ class App {
             btnB.className = 'btn btn-huge-workout recommended';
         }
 
+        // Update Workout A & B button subtext with Mark Rippetoe's Starting Strength suggested weights
+        const formatTemplateSubtext = (type) => {
+            const tpl = WORKOUT_TEMPLATES[type];
+            return tpl.exercises.map(id => {
+                const ex = exercises[id] || DEFAULT_EXERCISES[id];
+                const sug = store.getSuggestedWeight(id);
+                const w = sug ? sug.suggestedWeight : ex.currentWeight;
+                const shortName = id === 'overhead_press' ? 'OHP' : id === 'bench_press' ? 'Bench' : ex.name;
+                return `${shortName} ${w}kg`;
+            }).join(' • ');
+        };
+        const subA = document.getElementById('home-workout-a-subtext');
+        const subB = document.getElementById('home-workout-b-subtext');
+        if (subA) subA.textContent = formatTemplateSubtext('A');
+        if (subB) subB.textContent = formatTemplateSubtext('B');
+
         // Volume info
         document.getElementById('home-weekly-volume').textContent = `${weeklyVolume.toLocaleString()} KG`;
         document.getElementById('home-total-volume').textContent = `${totalVolume.toLocaleString()} KG`;
@@ -361,18 +414,31 @@ class App {
             document.getElementById('home-last-date').textContent = "-";
         }
 
-        // Current working weights list
+        // Suggested next working weights list (Starting Strength core lifts)
         const summaryList = document.getElementById('home-weights-summary');
         summaryList.innerHTML = '';
 
-        const ssLifts = ['squat', 'overhead_press', 'deadlift', 'bench_press', 'power_clean'];
+        const ssLifts = ['squat', 'bench_press', 'overhead_press', 'deadlift'];
         ssLifts.forEach(id => {
             const ex = exercises[id] || DEFAULT_EXERCISES[id];
+            const sug = store.getSuggestedWeight(id);
+            const suggestedW = sug ? sug.suggestedWeight : ex.currentWeight;
+            let tagHtml = '';
+            if (sug && sug.status === 'progress') {
+                tagHtml = `<span class="ss-mini-tag progress">+${sug.delta} kg</span>`;
+            } else if (sug && (sug.status === 'deload' || sug.status === 'layoff')) {
+                tagHtml = `<span class="ss-mini-tag deload">-10% reset</span>`;
+            } else if (sug && sug.status === 'repeat') {
+                tagHtml = `<span class="ss-mini-tag repeat">repeat</span>`;
+            }
             const row = document.createElement('div');
             row.className = 'history-ex-row';
             row.innerHTML = `
                 <span style="color: var(--text-white); font-weight: 800;">${ex.name}</span>
-                <span class="text-blue" style="font-size: 17px; font-weight: 900;">${ex.currentWeight} KG</span>
+                <span style="display: flex; align-items: center; gap: 6px;">
+                    ${tagHtml}
+                    <span class="text-blue" style="font-size: 17px; font-weight: 900;">${suggestedW} KG</span>
+                </span>
             `;
             summaryList.appendChild(row);
         });
@@ -433,6 +499,38 @@ class App {
         // Giant Weight Display
         const weight = currentSet.weight || currentEx.weight;
         document.getElementById('active-weight-num').textContent = Number(weight).toFixed(weight % 1 === 0 ? 0 : 1);
+
+        // Starting Strength Suggested Weight Banner (Mark Rippetoe NLP)
+        const liveSuggestion = store.getSuggestedWeight(currentEx.exerciseId);
+        const suggestedW = currentEx.suggestedWeight !== undefined
+            ? Number(currentEx.suggestedWeight)
+            : (liveSuggestion ? liveSuggestion.suggestedWeight : Number(weight));
+        const suggestionReason = currentEx.suggestionReason || (liveSuggestion ? liveSuggestion.reason : '');
+        const suggestionStatus = currentEx.suggestionStatus || (liveSuggestion ? liveSuggestion.status : 'first');
+        const suggestedLabelEl = document.getElementById('active-suggested-label');
+        const suggestedReasonEl = document.getElementById('active-suggested-reason');
+        const btnApplySuggested = document.getElementById('btn-apply-suggested');
+        const suggestedBannerEl = document.getElementById('active-suggested-banner');
+
+        if (suggestedLabelEl) {
+            const badgePrefix = suggestionStatus === 'deload' || suggestionStatus === 'layoff'
+                ? '⚠️ SS SUGGESTED'
+                : suggestionStatus === 'repeat'
+                    ? '🔁 SS SUGGESTED'
+                    : '💡 SS SUGGESTED';
+            suggestedLabelEl.textContent = `${badgePrefix}: ${suggestedW} KG`;
+        }
+        if (suggestedReasonEl) {
+            suggestedReasonEl.textContent = suggestionReason || (liveSuggestion ? liveSuggestion.rippetoeTip : '');
+        }
+        if (suggestedBannerEl) {
+            suggestedBannerEl.className = `suggested-weight-banner status-${suggestionStatus}`;
+        }
+        if (btnApplySuggested) {
+            const differs = Math.abs(Number(weight) - suggestedW) > 0.01;
+            btnApplySuggested.style.display = differs ? 'inline-flex' : 'none';
+            btnApplySuggested.textContent = `USE ${suggestedW} KG`;
+        }
 
         // Target Reps & Stepper Value
         document.getElementById('active-target-reps-text').textContent = 
@@ -683,13 +781,16 @@ class App {
         if (!active) return;
 
         const newExDef = store.getExercise(newExId) || DEFAULT_EXERCISES[newExId];
+        const suggestion = store.getSuggestedWeight(newExId);
+        const targetWeight = suggestion ? suggestion.suggestedWeight : newExDef.currentWeight;
+
         const sets = [];
         for (let i = 0; i < newExDef.defaultSets; i++) {
             sets.push({
                 setNumber: i + 1,
                 targetReps: newExDef.defaultReps,
                 actualReps: newExDef.defaultReps,
-                weight: newExDef.currentWeight,
+                weight: targetWeight,
                 completed: false,
                 isWarmup: false
             });
@@ -698,7 +799,12 @@ class App {
         active.exercises[active.currentExerciseIndex] = {
             exerciseId: newExId,
             name: newExDef.name,
-            weight: newExDef.currentWeight,
+            weight: targetWeight,
+            suggestedWeight: targetWeight,
+            suggestionStatus: suggestion ? suggestion.status : 'first',
+            suggestionBadge: suggestion ? suggestion.badgeText : 'SS WEIGHT',
+            suggestionReason: suggestion ? suggestion.reason : '',
+            rippetoeTip: suggestion ? suggestion.rippetoeTip : '',
             targetSets: newExDef.defaultSets,
             targetReps: newExDef.defaultReps,
             sets: sets,
@@ -708,6 +814,20 @@ class App {
         active.currentSetIndex = 0;
         store.saveActiveWorkout();
         this.renderWorkoutView();
+    }
+
+    applySuggestedWeight() {
+        const active = store.getActiveWorkout();
+        if (!active) return;
+        const currentEx = active.exercises[active.currentExerciseIndex];
+        if (!currentEx) return;
+        const liveSuggestion = store.getSuggestedWeight(currentEx.exerciseId);
+        const targetWeight = currentEx.suggestedWeight !== undefined
+            ? Number(currentEx.suggestedWeight)
+            : (liveSuggestion ? liveSuggestion.suggestedWeight : currentEx.weight);
+        store.updateExerciseWeight(targetWeight);
+        this.renderWorkoutView();
+        this.showToast(`Applied SS suggested weight: ${targetWeight} KG`);
     }
 
     acceptDeload() {
@@ -838,25 +958,18 @@ class App {
     finishRestInterval() {
         this.closeModal('modal-rest-timer');
 
-        // Automatically advance the view to next set/exercise
+        // Default immediately into the next set or next exercise without requiring a "Start Set" tap
         this.renderWorkoutView();
 
-        // Show pop-up modal: START SET X
         const active = store.getActiveWorkout();
         if (!active) return;
         const currentEx = active.exercises[active.currentExerciseIndex];
+        if (!currentEx) return;
         const nextSetNum = active.currentSetIndex + 1;
         const currentSet = currentEx.sets[active.currentSetIndex] || currentEx.sets[0];
+        const weight = currentSet ? (currentSet.weight || currentEx.weight) : currentEx.weight;
 
-        const titleEl = document.getElementById('start-set-title');
-        const exEl = document.getElementById('start-set-exercise');
-        const targetEl = document.getElementById('start-set-target');
-
-        if (titleEl) titleEl.textContent = `START SET ${nextSetNum}`;
-        if (exEl) exEl.textContent = currentEx.name;
-        if (targetEl) targetEl.textContent = `${currentSet.weight || currentEx.weight} KG • ${currentSet.targetReps} REPS`;
-
-        this.openModal('modal-start-set');
+        this.showToast(`Ready: ${currentEx.name.toUpperCase()} • Set ${nextSetNum}/${currentEx.sets.length} (${weight} KG)`);
     }
 
     stopRestTimer() {
@@ -938,21 +1051,87 @@ class App {
     }
 
     // =========================================================================
-    // 3. PROGRESS VIEW LOGIC & HIGH CONTRAST SVG CHARTS
+    // 3. PROGRESS VIEW LOGIC & HORIZONTAL SWIPE NAVIGATION
     // =========================================================================
 
-    renderProgressView() {
-        // Render Exercise selector chips
+    bindProgressSwipeGestures() {
+        const swipeArea = document.getElementById('progress-swipe-area');
+        if (!swipeArea) return;
+
+        let startX = 0;
+        let startY = 0;
+        let tracking = false;
+
+        const onStart = (x, y) => {
+            startX = x;
+            startY = y;
+            tracking = true;
+        };
+
+        const onEnd = (x, y) => {
+            if (!tracking) return;
+            tracking = false;
+            const dx = x - startX;
+            const dy = y - startY;
+
+            // Require clear horizontal intent so vertical scrolling is unaffected
+            if (Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.25) {
+                if (dx < 0) {
+                    this.stepProgressExercise(1);  // Swipe left -> next exercise
+                } else {
+                    this.stepProgressExercise(-1); // Swipe right -> previous exercise
+                }
+            }
+        };
+
+        // Touch events (mobile)
+        swipeArea.addEventListener('touchstart', (e) => {
+            if (e.touches.length === 1) {
+                onStart(e.touches[0].clientX, e.touches[0].clientY);
+            }
+        }, { passive: true });
+
+        swipeArea.addEventListener('touchend', (e) => {
+            if (e.changedTouches.length === 1) {
+                onEnd(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
+            }
+        }, { passive: true });
+
+        // Mouse drag support (desktop / emulator testing)
+        swipeArea.addEventListener('mousedown', (e) => {
+            if (e.button === 0) onStart(e.clientX, e.clientY);
+        });
+        swipeArea.addEventListener('mouseup', (e) => {
+            onEnd(e.clientX, e.clientY);
+        });
+    }
+
+    stepProgressExercise(direction) {
+        const currentIdx = PROGRESS_EXERCISES.indexOf(this.selectedProgressExercise);
+        const safeIdx = currentIdx >= 0 ? currentIdx : 0;
+        const nextIdx = (safeIdx + direction + PROGRESS_EXERCISES.length) % PROGRESS_EXERCISES.length;
+        this.selectedProgressExercise = PROGRESS_EXERCISES[nextIdx];
+        playClickFeedback();
+        this.renderProgressView(direction > 0 ? 'slide-from-right' : 'slide-from-left');
+    }
+
+    renderProgressView(slideAnimClass = '') {
+        if (!PROGRESS_EXERCISES.includes(this.selectedProgressExercise)) {
+            this.selectedProgressExercise = PROGRESS_EXERCISES[0];
+        }
+
+        // Render Exercise selector chips (Power Clean removed)
         const chipsContainer = document.getElementById('progress-exercise-chips');
         chipsContainer.innerHTML = '';
 
         const exercises = store.getExercises();
-        const orderedIds = ['squat', 'bench_press', 'overhead_press', 'deadlift', 'power_clean'];
-        orderedIds.forEach(id => {
-            const ex = exercises[id];
+        let activeBtn = null;
+        PROGRESS_EXERCISES.forEach(id => {
+            const ex = exercises[id] || DEFAULT_EXERCISES[id];
             if (!ex) return;
             const btn = document.createElement('button');
-            btn.className = `btn-chip ${ex.id === this.selectedProgressExercise ? 'active' : ''}`;
+            const isActive = ex.id === this.selectedProgressExercise;
+            btn.className = `btn-chip ${isActive ? 'active' : ''}`;
             btn.textContent = ex.name;
             btn.addEventListener('click', () => {
                 playClickFeedback();
@@ -960,12 +1139,27 @@ class App {
                 this.renderProgressView();
             });
             chipsContainer.appendChild(btn);
+            if (isActive) activeBtn = btn;
         });
+
+        if (activeBtn && typeof activeBtn.scrollIntoView === 'function') {
+            try {
+                activeBtn.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
+            } catch (_) {}
+        }
+
+        // Apply subtle horizontal slide feedback on swipe
+        const swipeArea = document.getElementById('progress-swipe-area');
+        if (swipeArea && slideAnimClass) {
+            swipeArea.classList.remove('slide-from-right', 'slide-from-left');
+            void swipeArea.offsetWidth; // trigger reflow
+            swipeArea.classList.add(slideAnimClass);
+        }
 
         // Get Stats for upper section summary
         const stats = store.getExerciseStats(this.selectedProgressExercise);
         document.getElementById('progress-ex-name').textContent = `${stats.name.toUpperCase()} PROGRESS`;
-        const exDef = store.getExercise(this.selectedProgressExercise);
+        const exDef = store.getExercise(this.selectedProgressExercise) || DEFAULT_EXERCISES[this.selectedProgressExercise];
         document.getElementById('progress-ex-increment').textContent = `+${exDef.increment} KG / SESSION`;
 
         document.getElementById('progress-curr-weight').textContent = `${stats.currentWeight} KG`;
@@ -1027,7 +1221,439 @@ class App {
     }
 
     // =========================================================================
-    // 4. HISTORY VIEW LOGIC
+    // 4. BODY WEIGHT, FAT & MEASUREMENTS VIEW LOGIC (CURVED SCALE DIAL)
+    // =========================================================================
+
+    bindBodyEvents() {
+        const canvas = document.getElementById('body-scale-canvas');
+        if (canvas) {
+            this.bodyDial = new CurvedScaleDial(canvas, {
+                onChange: (canonicalVal) => {
+                    this.handleBodyDialChange(canonicalVal);
+                },
+                onTap: () => {
+                    this.cycleActiveBodyUnit();
+                }
+            });
+        }
+
+        const btnPrevDay = document.getElementById('btn-body-prev-day');
+        if (btnPrevDay) {
+            btnPrevDay.addEventListener('click', () => {
+                playClickFeedback();
+                this.shiftBodyDate(-1);
+            });
+        }
+
+        const btnNextDay = document.getElementById('btn-body-next-day');
+        if (btnNextDay) {
+            btnNextDay.addEventListener('click', () => {
+                playClickFeedback();
+                this.shiftBodyDate(1);
+            });
+        }
+
+        const btnToday = document.getElementById('btn-body-today');
+        if (btnToday) {
+            btnToday.addEventListener('click', () => {
+                playClickFeedback();
+                this.setBodyDate(getLocalDateKey());
+            });
+        }
+
+        const readoutClick = document.getElementById('body-readout-click');
+        if (readoutClick) {
+            readoutClick.addEventListener('click', () => {
+                this.cycleActiveBodyUnit();
+            });
+        }
+
+        const btnMinus = document.getElementById('btn-body-nudge-minus');
+        if (btnMinus) {
+            btnMinus.addEventListener('click', () => {
+                playClickFeedback();
+                if (this.bodyDial) this.bodyDial.nudge(-0.1);
+            });
+        }
+
+        const btnPlus = document.getElementById('btn-body-nudge-plus');
+        if (btnPlus) {
+            btnPlus.addEventListener('click', () => {
+                playClickFeedback();
+                if (this.bodyDial) this.bodyDial.nudge(0.1);
+            });
+        }
+
+        const btnSave = document.getElementById('btn-save-body-entry');
+        if (btnSave) {
+            btnSave.addEventListener('click', () => {
+                playClickFeedback();
+                this.saveCurrentBodyEntry();
+            });
+        }
+    }
+
+    getActiveBodyUnit(metricKey = this.selectedBodyMetric) {
+        const meta = BODY_METRICS[metricKey] || BODY_METRICS.weight;
+        const settings = store.getSettings();
+        if (meta.unitGroup === 'weight') {
+            return settings.bodyWeightUnit || 'kg';
+        }
+        if (meta.unitGroup === 'length') {
+            return settings.bodyMeasureUnit || 'cm';
+        }
+        return 'pct';
+    }
+
+    getBodyMetricCanonicalValue(metricKey) {
+        const meta = BODY_METRICS[metricKey] || BODY_METRICS.weight;
+        if (this.bodyDraftValues[metricKey] !== undefined) {
+            return { value: this.bodyDraftValues[metricKey], source: 'draft' };
+        }
+        const entry = store.getBodyEntryByDate(this.selectedBodyDate);
+        if (entry && entry[meta.field] !== null && entry[meta.field] !== undefined) {
+            return { value: Number(entry[meta.field]), source: 'logged' };
+        }
+        const latest = store.getLatestBodyValue(meta.field);
+        if (latest) {
+            return { value: latest.value, source: 'estimated' };
+        }
+        return { value: meta.defaultMetric, source: 'default' };
+    }
+
+    setBodyDate(dateKey) {
+        const todayKey = getLocalDateKey();
+        this.selectedBodyDate = dateKey > todayKey ? todayKey : dateKey;
+        this.bodyDraftValues = {};
+        this.bodyDirtyMetrics.clear();
+        this.renderBodyView();
+    }
+
+    shiftBodyDate(daysDelta) {
+        const parts = this.selectedBodyDate.split('-').map(Number);
+        const dt = new Date(parts[0], parts[1] - 1, parts[2]);
+        dt.setDate(dt.getDate() + daysDelta);
+        const nextKey = getLocalDateKey(dt);
+        const todayKey = getLocalDateKey();
+        if (nextKey > todayKey) return;
+        this.setBodyDate(nextKey);
+    }
+
+    setBodyUnit(unit) {
+        const meta = BODY_METRICS[this.selectedBodyMetric];
+        if (!meta || meta.unitGroup === 'percent') return;
+
+        playClickFeedback();
+        if (meta.unitGroup === 'weight') {
+            store.updateSettings({ bodyWeightUnit: unit });
+        } else if (meta.unitGroup === 'length') {
+            store.updateSettings({ bodyMeasureUnit: unit });
+        }
+
+        const label = getUnitLabel(this.selectedBodyMetric, unit).toUpperCase();
+        this.showToast(`${meta.label} unit: ${label}`);
+        this.renderBodyView();
+    }
+
+    cycleActiveBodyUnit() {
+        const meta = BODY_METRICS[this.selectedBodyMetric];
+        if (!meta) return;
+        if (meta.unitGroup === 'percent') {
+            playClickFeedback();
+            this.showToast('Body Fat is measured in %');
+            return;
+        }
+        const curr = this.getActiveBodyUnit(this.selectedBodyMetric);
+        const next = getNextUnit(this.selectedBodyMetric, curr);
+        this.setBodyUnit(next);
+    }
+
+    handleBodyDialChange(canonicalVal) {
+        this.bodyDraftValues[this.selectedBodyMetric] = canonicalVal;
+        this.bodyDirtyMetrics.add(this.selectedBodyMetric);
+
+        const unit = this.getActiveBodyUnit(this.selectedBodyMetric);
+        const readoutEl = document.getElementById('body-readout-val');
+        const statusEl = document.getElementById('body-readout-status');
+        if (readoutEl) {
+            readoutEl.textContent = formatBodyValue(canonicalVal, this.selectedBodyMetric, unit);
+        }
+        if (statusEl) {
+            statusEl.textContent = 'unsaved • tap Save below';
+            statusEl.className = 'body-readout-status unsaved';
+        }
+
+        // Keep active metric tab value live as user swipes
+        const activeTabVal = document.querySelector(`.body-metric-tab[data-metric="${this.selectedBodyMetric}"] .body-metric-tab-val`);
+        if (activeTabVal) {
+            activeTabVal.textContent = formatBodyValue(canonicalVal, this.selectedBodyMetric, unit);
+        }
+    }
+
+    saveCurrentBodyEntry() {
+        const metricsToSave = new Set(this.bodyDirtyMetrics);
+        metricsToSave.add(this.selectedBodyMetric);
+
+        const payload = {};
+        metricsToSave.forEach(mKey => {
+            const meta = BODY_METRICS[mKey];
+            if (!meta) return;
+            const { value } = this.getBodyMetricCanonicalValue(mKey);
+            payload[meta.field] = value;
+        });
+
+        store.saveBodyEntry(this.selectedBodyDate, payload);
+        const activeMeta = BODY_METRICS[this.selectedBodyMetric];
+        const savedVal = payload[activeMeta.field];
+        const unit = this.getActiveBodyUnit(this.selectedBodyMetric);
+
+        this.bodyDraftValues = {};
+        this.bodyDirtyMetrics.clear();
+
+        if (metricsToSave.size > 1) {
+            this.showToast(`Saved ${metricsToSave.size} body measurements`);
+        } else {
+            this.showToast(`Saved ${activeMeta.label}: ${formatBodyValue(savedVal, this.selectedBodyMetric, unit)}`);
+        }
+
+        this.renderBodyView();
+    }
+
+    renderBodyView() {
+        const meta = BODY_METRICS[this.selectedBodyMetric] || BODY_METRICS.weight;
+        const unit = this.getActiveBodyUnit(this.selectedBodyMetric);
+        const { value: canonicalVal, source } = this.getBodyMetricCanonicalValue(this.selectedBodyMetric);
+
+        // 1. Render Date Bar
+        const parts = this.selectedBodyDate.split('-').map(Number);
+        const dt = new Date(parts[0], parts[1] - 1, parts[2]);
+        const todayKey = getLocalDateKey();
+        const isToday = this.selectedBodyDate === todayKey;
+
+        const weekdayEl = document.getElementById('body-date-weekday');
+        const fullDateEl = document.getElementById('body-date-full');
+        const btnNextDay = document.getElementById('btn-body-next-day');
+        if (weekdayEl) {
+            weekdayEl.textContent = isToday
+                ? 'Today'
+                : dt.toLocaleDateString(undefined, { weekday: 'long' });
+        }
+        if (fullDateEl) {
+            fullDateEl.textContent = dt.toLocaleDateString(undefined, {
+                day: 'numeric', month: 'short', year: 'numeric'
+            });
+        }
+        if (btnNextDay) {
+            btnNextDay.disabled = isToday;
+            btnNextDay.style.opacity = isToday ? '0.35' : '1';
+        }
+
+        // 2. Render 5 Metric Selector Tabs (Weight, Body Fat, Chest, Waist, Hips)
+        const tabsContainer = document.getElementById('body-metric-tabs');
+        if (tabsContainer) {
+            tabsContainer.innerHTML = '';
+            BODY_METRIC_ORDER.forEach(mKey => {
+                const m = BODY_METRICS[mKey];
+                const mUnit = this.getActiveBodyUnit(mKey);
+                const mState = this.getBodyMetricCanonicalValue(mKey);
+                const hasLogged = mState.source === 'logged' || mState.source === 'draft';
+                const hasAnyData = mState.source !== 'default';
+                const displayText = hasAnyData ? formatBodyValue(mState.value, mKey, mUnit) : '--';
+
+                const btn = document.createElement('button');
+                btn.className = `body-metric-tab ${mKey === this.selectedBodyMetric ? 'active' : ''} ${hasLogged ? 'has-value' : ''}`;
+                btn.setAttribute('data-metric', mKey);
+                btn.innerHTML = `
+                    <span class="body-metric-tab-label">${m.shortLabel}</span>
+                    <span class="body-metric-tab-val">${displayText}</span>
+                `;
+                btn.addEventListener('click', () => {
+                    playClickFeedback();
+                    this.selectedBodyMetric = mKey;
+                    this.renderBodyView();
+                });
+                tabsContainer.appendChild(btn);
+            });
+        }
+
+        // 3. Render Giant Readout & Status
+        const headingEl = document.getElementById('body-metric-heading');
+        const readoutEl = document.getElementById('body-readout-val');
+        const statusEl = document.getElementById('body-readout-status');
+        if (headingEl) headingEl.textContent = meta.label.toUpperCase();
+        if (readoutEl) readoutEl.textContent = formatBodyValue(canonicalVal, this.selectedBodyMetric, unit);
+        if (statusEl) {
+            if (source === 'draft') {
+                statusEl.textContent = 'unsaved • tap Save below';
+                statusEl.className = 'body-readout-status unsaved';
+            } else if (source === 'logged') {
+                statusEl.textContent = 'logged';
+                statusEl.className = 'body-readout-status logged';
+            } else {
+                statusEl.textContent = 'estimated';
+                statusEl.className = 'body-readout-status';
+            }
+        }
+
+        // 4. Render Unit Switcher Pills
+        const pillsEl = document.getElementById('body-unit-pills');
+        const hintEl = document.getElementById('body-scale-hint');
+        if (pillsEl) {
+            pillsEl.innerHTML = '';
+            let options = [];
+            if (meta.unitGroup === 'weight') {
+                options = [
+                    { id: 'lbs', label: 'LBS' },
+                    { id: 'st_lb', label: 'ST LB' },
+                    { id: 'kg', label: 'KG' }
+                ];
+                if (hintEl) hintEl.textContent = 'Swipe scale left/right • Tap scale for lbs / st lb / kg';
+            } else if (meta.unitGroup === 'length') {
+                options = [
+                    { id: 'in', label: 'INCHES' },
+                    { id: 'cm', label: 'CM' }
+                ];
+                if (hintEl) hintEl.textContent = 'Swipe scale left/right • Tap scale for in / cm';
+            } else {
+                options = [{ id: 'pct', label: 'BODY FAT %' }];
+                if (hintEl) hintEl.textContent = 'Swipe scale left/right to set body fat %';
+            }
+
+            options.forEach(opt => {
+                const pill = document.createElement('button');
+                pill.className = `body-unit-pill ${opt.id === unit ? 'active' : ''}`;
+                pill.textContent = opt.label;
+                if (meta.unitGroup !== 'percent') {
+                    pill.addEventListener('click', () => this.setBodyUnit(opt.id));
+                }
+                pillsEl.appendChild(pill);
+            });
+        }
+
+        // 5. Update Save Button Label
+        const btnSave = document.getElementById('btn-save-body-entry');
+        if (btnSave) {
+            const dirtyCount = this.bodyDirtyMetrics.size;
+            btnSave.textContent = dirtyCount > 1
+                ? `✓ SAVE ${dirtyCount} MEASUREMENTS`
+                : `✓ SAVE ${meta.label.toUpperCase()}`;
+        }
+
+        // 6. Configure & Resize Curved Analog Scale Dial
+        if (this.bodyDial) {
+            this.bodyDial.configure({
+                metricKey: this.selectedBodyMetric,
+                unit,
+                canonicalValue: canonicalVal
+            });
+            // Ensure proper sizing once section is visible
+            requestAnimationFrame(() => {
+                if (this.bodyDial) this.bodyDial.resize();
+            });
+        }
+
+        // 7. Render Selected Metric Overview Stats
+        const stats = store.getBodyMetricStats(meta.field);
+        const statsTitle = document.getElementById('body-stats-title');
+        const statsCount = document.getElementById('body-stats-count');
+        const statLatest = document.getElementById('body-stat-latest');
+        const statStart = document.getElementById('body-stat-start');
+        const statChange = document.getElementById('body-stat-change');
+        const statUnit = document.getElementById('body-stat-unit');
+
+        if (statsTitle) statsTitle.textContent = `${meta.label.toUpperCase()} OVERVIEW`;
+        if (statsCount) statsCount.textContent = `${stats.count} Log${stats.count === 1 ? '' : 's'}`;
+        if (statLatest) statLatest.textContent = formatBodyValue(stats.latest, this.selectedBodyMetric, unit);
+        if (statStart) statStart.textContent = formatBodyValue(stats.starting, this.selectedBodyMetric, unit);
+        if (statChange) statChange.textContent = formatBodyDelta(stats.change, this.selectedBodyMetric, unit);
+        if (statUnit) statUnit.textContent = getUnitLabel(this.selectedBodyMetric, unit).toUpperCase();
+
+        // 8. Render Body Measurement History
+        this.renderBodyHistoryList();
+    }
+
+    renderBodyHistoryList() {
+        const container = document.getElementById('body-history-list');
+        const countEl = document.getElementById('body-history-count');
+        if (!container) return;
+
+        const entries = store.getBodyEntries();
+        if (countEl) {
+            countEl.textContent = `${entries.length} Entr${entries.length === 1 ? 'y' : 'ies'}`;
+        }
+
+        if (entries.length === 0) {
+            container.innerHTML = `
+                <div class="empty-state" style="padding: 24px 12px;">
+                    <div class="empty-state-icon" style="font-size: 34px; margin-bottom: 8px;">⚖️</div>
+                    <div class="empty-state-text" style="font-size: 14px;">No body logs yet. Swipe the scale above and tap Save to record your first entry.</div>
+                </div>
+            `;
+            return;
+        }
+
+        const weightUnit = this.getActiveBodyUnit('weight');
+        const lengthUnit = this.getActiveBodyUnit('chest');
+        container.innerHTML = '';
+
+        entries.forEach(entry => {
+            const parts = String(entry.date).split('-').map(Number);
+            const dt = new Date(parts[0], parts[1] - 1, parts[2]);
+            const dateStr = dt.toLocaleDateString(undefined, {
+                weekday: 'short', day: 'numeric', month: 'short', year: 'numeric'
+            });
+
+            const chips = [];
+            if (entry.weightKg !== null && entry.weightKg !== undefined) {
+                chips.push(`<span class="body-log-chip weight">Weight: <strong>${formatBodyValue(entry.weightKg, 'weight', weightUnit)}</strong></span>`);
+            }
+            if (entry.bodyFatPct !== null && entry.bodyFatPct !== undefined) {
+                chips.push(`<span class="body-log-chip fat">Fat: <strong>${formatBodyValue(entry.bodyFatPct, 'body_fat', 'pct')}</strong></span>`);
+            }
+            if (entry.chestCm !== null && entry.chestCm !== undefined) {
+                chips.push(`<span class="body-log-chip">Chest: <strong>${formatBodyValue(entry.chestCm, 'chest', lengthUnit)}</strong></span>`);
+            }
+            if (entry.waistCm !== null && entry.waistCm !== undefined) {
+                chips.push(`<span class="body-log-chip">Waist: <strong>${formatBodyValue(entry.waistCm, 'waist', lengthUnit)}</strong></span>`);
+            }
+            if (entry.hipsCm !== null && entry.hipsCm !== undefined) {
+                chips.push(`<span class="body-log-chip">Hips: <strong>${formatBodyValue(entry.hipsCm, 'hips', lengthUnit)}</strong></span>`);
+            }
+
+            const row = document.createElement('div');
+            row.className = `progress-log-item body-log-item ${entry.date === this.selectedBodyDate ? 'active-date' : ''}`;
+            row.innerHTML = `
+                <div class="progress-log-header">
+                    <span class="progress-log-date">${dateStr}</span>
+                    <button class="btn-body-delete" title="Delete entry" aria-label="Delete entry">&times;</button>
+                </div>
+                <div class="body-log-chips">${chips.join('')}</div>
+            `;
+
+            row.addEventListener('click', (e) => {
+                if (e.target.closest('.btn-body-delete')) return;
+                playClickFeedback();
+                this.setBodyDate(entry.date);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+            });
+
+            const btnDel = row.querySelector('.btn-body-delete');
+            if (btnDel) {
+                btnDel.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    if (confirm(`Delete body measurement log for ${dateStr}?`)) {
+                        store.deleteBodyEntry(entry.id);
+                        this.renderBodyView();
+                    }
+                });
+            }
+
+            container.appendChild(row);
+        });
+    }
+
+    // =========================================================================
+    // 5. HISTORY VIEW LOGIC
     // =========================================================================
 
     renderHistoryView() {

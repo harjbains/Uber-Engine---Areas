@@ -63,10 +63,11 @@ export const db = {
         const sb = await getDbClient();
         if (!sb) return { status: 'offline' };
 
-        const [exRes, sessRes, setRes] = await Promise.all([
+        const [exRes, sessRes, setRes, bodyRes] = await Promise.all([
             sb.from('ss_exercises').select('*'),
             sb.from('ss_sessions').select('*').order('session_date', { ascending: false }),
-            sb.from('ss_settings').select('*').eq('id', 'default').maybeSingle()
+            sb.from('ss_settings').select('*').eq('id', 'default').maybeSingle(),
+            sb.from('ss_body_measurements').select('*').order('entry_date', { ascending: false })
         ]);
 
         const firstErr = exRes.error || sessRes.error || setRes.error;
@@ -75,6 +76,21 @@ export const db = {
                 return { status: 'setup_needed', error: firstErr.message };
             }
             return { status: 'error', error: firstErr.message };
+        }
+
+        // Body measurements table is optional if user hasn't run updated SQL yet
+        let bodyEntries = null;
+        if (!bodyRes.error && Array.isArray(bodyRes.data)) {
+            bodyEntries = bodyRes.data.map(row => ({
+                id: row.id,
+                date: row.entry_date || row.id,
+                weightKg: row.weight_kg !== null && row.weight_kg !== undefined ? Number(row.weight_kg) : null,
+                bodyFatPct: row.body_fat_pct !== null && row.body_fat_pct !== undefined ? Number(row.body_fat_pct) : null,
+                chestCm: row.chest_cm !== null && row.chest_cm !== undefined ? Number(row.chest_cm) : null,
+                waistCm: row.waist_cm !== null && row.waist_cm !== undefined ? Number(row.waist_cm) : null,
+                hipsCm: row.hips_cm !== null && row.hips_cm !== undefined ? Number(row.hips_cm) : null,
+                updatedAt: row.updated_at || new Date().toISOString()
+            }));
         }
 
         // Convert rows to local store format
@@ -120,7 +136,8 @@ export const db = {
             status: 'ok',
             exercises,
             sessions,
-            settings
+            settings,
+            bodyEntries
         };
     },
 
@@ -257,6 +274,44 @@ export const db = {
         return { status: 'ok' };
     },
 
+    async upsertBodyEntry(entry) {
+        const sb = await getDbClient();
+        if (!sb) return { status: 'offline' };
+
+        const row = {
+            id: entry.id,
+            entry_date: entry.date,
+            weight_kg: entry.weightKg !== null && entry.weightKg !== undefined ? Number(entry.weightKg) : null,
+            body_fat_pct: entry.bodyFatPct !== null && entry.bodyFatPct !== undefined ? Number(entry.bodyFatPct) : null,
+            chest_cm: entry.chestCm !== null && entry.chestCm !== undefined ? Number(entry.chestCm) : null,
+            waist_cm: entry.waistCm !== null && entry.waistCm !== undefined ? Number(entry.waistCm) : null,
+            hips_cm: entry.hipsCm !== null && entry.hipsCm !== undefined ? Number(entry.hipsCm) : null,
+            updated_at: entry.updatedAt || new Date().toISOString()
+        };
+
+        const { error } = await sb.from('ss_body_measurements').upsert([row], { onConflict: 'id' });
+        if (error) {
+            if (isMissingTableError(error)) {
+                // Table not yet created on Supabase; keep core sync clean
+                return { status: 'ok' };
+            }
+            return { status: 'error', error: error.message };
+        }
+        return { status: 'ok' };
+    },
+
+    async deleteBodyEntry(entryId) {
+        const sb = await getDbClient();
+        if (!sb) return { status: 'offline' };
+
+        const { error } = await sb.from('ss_body_measurements').delete().eq('id', entryId);
+        if (error) {
+            if (isMissingTableError(error)) return { status: 'ok' };
+            return { status: 'error', error: error.message };
+        }
+        return { status: 'ok' };
+    },
+
     async clearAllCloudData() {
         const sb = await getDbClient();
         if (!sb) return { status: 'offline' };
@@ -268,6 +323,8 @@ export const db = {
                 error: error.message
             };
         }
+        // Best-effort clear body measurements if table exists
+        await sb.from('ss_body_measurements').delete().neq('id', '');
         return { status: 'ok' };
     }
 };

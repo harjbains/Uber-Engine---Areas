@@ -67,11 +67,26 @@ create table if not exists public.ss_settings (
   updated_at timestamptz not null default now()
 );
 
--- 5. Row Level Security (matches Uber Engine direct browser access pattern)
+-- 5. Body weight, body fat, and circumference measurements (stored in metric)
+create table if not exists public.ss_body_measurements (
+  id text primary key,
+  entry_date date not null,
+  weight_kg numeric(6, 2),
+  body_fat_pct numeric(5, 2),
+  chest_cm numeric(6, 2),
+  waist_cm numeric(6, 2),
+  hips_cm numeric(6, 2),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists ss_body_measurements_date_idx
+  on public.ss_body_measurements (entry_date desc);
+
+-- 6. Row Level Security (matches Uber Engine direct browser access pattern)
 do $$
 declare
   tbl text;
-  tbls text[] := array['ss_exercises', 'ss_sessions', 'ss_sets', 'ss_settings'];
+  tbls text[] := array['ss_exercises', 'ss_sessions', 'ss_sets', 'ss_settings', 'ss_body_measurements'];
 begin
   foreach tbl in array tbls loop
     execute format('alter table public.%I enable row level security', tbl);

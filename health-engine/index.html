@@ -13,7 +13,7 @@
     <link rel="manifest" href="manifest.webmanifest">
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%23000'/><text x='50' y='65' font-size='48' font-weight='900' fill='%2338bdf8' text-anchor='middle'>SS</text></svg>">
     
-    <link rel="stylesheet" href="css/styles.css?v=3.5">
+    <link rel="stylesheet" href="css/styles.css?v=3.6">
 </head>
 <body>
     <div id="app">
@@ -68,18 +68,21 @@
                 <div style="margin-top: 10px; margin-bottom: 24px;">
                     <button id="btn-start-workout-a" class="btn btn-huge-workout recommended">
                         <span>START WORKOUT A</span>
-                        <span class="workout-subtext">Squat &bull; Bench Press &bull; Deadlift</span>
+                        <span id="home-workout-a-subtext" class="workout-subtext">Squat &bull; Bench Press &bull; Deadlift</span>
                     </button>
 
                     <button id="btn-start-workout-b" class="btn btn-huge-workout standard">
                         <span>START WORKOUT B</span>
-                        <span class="workout-subtext">Squat &bull; Overhead Press &bull; Deadlift</span>
+                        <span id="home-workout-b-subtext" class="workout-subtext">Squat &bull; Overhead Press &bull; Deadlift</span>
                     </button>
                 </div>
 
                 <!-- Current Working Weights Summary -->
                 <div class="card">
-                    <div class="card-title">CURRENT WORKING WEIGHTS</div>
+                    <div class="card-title">
+                        <span>SUGGESTED NEXT WEIGHTS</span>
+                        <span class="text-muted" style="font-size: 11px; font-weight: 800;">STARTING STRENGTH</span>
+                    </div>
                     <div id="home-weights-summary" class="history-exercises-summary">
                         <!-- Populated by JS -->
                     </div>
@@ -122,6 +125,17 @@
                     <!-- Sets Matrix Chips -->
                     <div id="active-sets-matrix" class="sets-matrix-container">
                         <!-- Chips for Set 1, Set 2, Set 3 -->
+                    </div>
+
+                    <!-- Starting Strength Suggested Weight Pill -->
+                    <div id="active-suggested-banner" class="suggested-weight-banner">
+                        <div class="suggested-weight-top">
+                            <span id="active-suggested-label" class="suggested-weight-badge">💡 SS SUGGESTED: 40 KG</span>
+                            <button id="btn-apply-suggested" class="btn-apply-suggested" style="display: none;">USE SUGGESTED</button>
+                        </div>
+                        <div id="active-suggested-reason" class="suggested-weight-reason">
+                            Starting Strength Novice Linear Progression
+                        </div>
                     </div>
 
                     <!-- Giant Numerical Weight Display -->
@@ -196,39 +210,135 @@
                     <!-- Populated by JS -->
                 </div>
 
-                <!-- Exercise Milestone & Progression Card -->
-                <div class="card card-highlight">
-                    <div class="card-title">
-                        <span id="progress-ex-name">SQUAT PROGRESS</span>
-                        <span id="progress-ex-increment" class="history-volume-badge">+2.5 KG / SESSION</span>
+                <!-- Swipeable Exercise Details Container -->
+                <div id="progress-swipe-area" class="progress-swipe-area">
+                    <div class="progress-swipe-hint">
+                        <span>← Swipe left or right to switch exercise →</span>
                     </div>
-                    <div class="info-grid">
+
+                    <!-- Exercise Milestone & Progression Card -->
+                    <div class="card card-highlight">
+                        <div class="card-title">
+                            <span id="progress-ex-name">SQUAT PROGRESS</span>
+                            <span id="progress-ex-increment" class="history-volume-badge">+2.5 KG / SESSION</span>
+                        </div>
+                        <div class="info-grid">
+                            <div class="info-item">
+                                <div class="info-label">Current Weight</div>
+                                <div id="progress-curr-weight" class="info-val text-blue">0 KG</div>
+                            </div>
+                            <div class="info-item">
+                                <div class="info-label">Starting Weight</div>
+                                <div id="progress-start-weight" class="info-val">0 KG</div>
+                            </div>
+                            <div class="info-item">
+                                <div class="info-label">Highest Weight (PR)</div>
+                                <div id="progress-max-weight" class="info-val text-green">0 KG</div>
+                            </div>
+                            <div class="info-item">
+                                <div class="info-label">Total Gain</div>
+                                <div id="progress-total-gain" class="info-val text-green">+0 KG</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Progress Session Log (Simple List) -->
+                    <div class="card">
+                        <div class="card-title">
+                            <span>SESSION LOGS</span>
+                            <span id="progress-list-count" class="text-muted" style="font-size: 13px; font-weight: 700;">0 Sessions</span>
+                        </div>
+                        <div id="progress-exercise-history-list" class="progress-simple-list">
+                            <!-- Populated by JS -->
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ========================================== -->
+            <!-- 4. BODY WEIGHT & MEASUREMENTS SCREEN       -->
+            <!-- ========================================== -->
+            <section id="view-body" class="view-section">
+                <!-- Metric Selector Tabs -->
+                <div id="body-metric-tabs" class="body-metric-grid">
+                    <!-- Populated by JS: Weight, Body Fat, Chest, Waist, Hips -->
+                </div>
+
+                <!-- Curved Bathroom Scale Entry Card -->
+                <div class="card body-scale-card">
+                    <!-- Date Navigation Bar (Modeled after classic scale UI) -->
+                    <div class="body-date-bar">
+                        <button id="btn-body-prev-day" class="btn-body-date" aria-label="Previous day">◀</button>
+                        <button id="btn-body-today" class="body-date-display" title="Tap to jump to Today">
+                            <span id="body-date-weekday">Today</span>
+                            <span id="body-date-full" class="body-date-sub"></span>
+                        </button>
+                        <button id="btn-body-next-day" class="btn-body-date" aria-label="Next day">▶</button>
+                    </div>
+
+                    <!-- Giant Live Value Readout -->
+                    <div class="body-readout-block" id="body-readout-click" title="Tap to change units">
+                        <div id="body-metric-heading" class="body-metric-heading">BODY WEIGHT</div>
+                        <div id="body-readout-val" class="body-readout-val">80.0 kg</div>
+                        <div id="body-readout-status" class="body-readout-status">estimated</div>
+                    </div>
+
+                    <!-- Unit Switcher Pills (mirrors tap-on-scale) -->
+                    <div id="body-unit-pills" class="body-unit-pills">
+                        <!-- Populated by JS -->
+                    </div>
+
+                    <!-- Curved Analog Scale Dial Canvas -->
+                    <div class="body-scale-dial-wrap">
+                        <canvas id="body-scale-canvas" class="body-scale-canvas" aria-label="Swipe left or right to adjust measurement, tap to change units"></canvas>
+                    </div>
+
+                    <!-- Subtle Swipe/Tap Hint + Fine Adjusters -->
+                    <div class="body-scale-footer">
+                        <button id="btn-body-nudge-minus" class="btn-body-nudge" aria-label="Decrease by 0.1">−0.1</button>
+                        <span id="body-scale-hint" class="body-scale-hint">Swipe scale &bull; Tap scale for units</span>
+                        <button id="btn-body-nudge-plus" class="btn-body-nudge" aria-label="Increase by 0.1">+0.1</button>
+                    </div>
+
+                    <!-- Save Measurement Button -->
+                    <button id="btn-save-body-entry" class="btn btn-success" style="margin-top: 12px; margin-bottom: 0;">
+                        ✓ SAVE WEIGHT
+                    </button>
+                </div>
+
+                <!-- Selected Metric Progress Overview -->
+                <div class="card">
+                    <div class="card-title">
+                        <span id="body-stats-title">WEIGHT OVERVIEW</span>
+                        <span id="body-stats-count" class="text-muted" style="font-size: 13px; font-weight: 700;">0 Logs</span>
+                    </div>
+                    <div class="info-grid" style="margin-bottom: 0;">
                         <div class="info-item">
-                            <div class="info-label">Current Weight</div>
-                            <div id="progress-curr-weight" class="info-val text-blue">0 KG</div>
+                            <div class="info-label">Latest</div>
+                            <div id="body-stat-latest" class="info-val text-blue">--</div>
                         </div>
                         <div class="info-item">
-                            <div class="info-label">Starting Weight</div>
-                            <div id="progress-start-weight" class="info-val">0 KG</div>
+                            <div class="info-label">Starting</div>
+                            <div id="body-stat-start" class="info-val">--</div>
                         </div>
                         <div class="info-item">
-                            <div class="info-label">Highest Weight (PR)</div>
-                            <div id="progress-max-weight" class="info-val text-green">0 KG</div>
+                            <div class="info-label">Net Change</div>
+                            <div id="body-stat-change" class="info-val text-green">--</div>
                         </div>
                         <div class="info-item">
-                            <div class="info-label">Total Gain</div>
-                            <div id="progress-total-gain" class="info-val text-green">+0 KG</div>
+                            <div class="info-label">Active Unit</div>
+                            <div id="body-stat-unit" class="info-val">KG</div>
                         </div>
                     </div>
                 </div>
 
-                <!-- Progress Session Log (Simple List) -->
+                <!-- Body Measurement History -->
                 <div class="card">
                     <div class="card-title">
-                        <span>SESSION LOGS</span>
-                        <span id="progress-list-count" class="text-muted" style="font-size: 13px; font-weight: 700;">0 Sessions</span>
+                        <span>BODY LOGS</span>
+                        <span id="body-history-count" class="text-muted" style="font-size: 13px; font-weight: 700;">0 Entries</span>
                     </div>
-                    <div id="progress-exercise-history-list" class="progress-simple-list">
+                    <div id="body-history-list" class="progress-simple-list">
                         <!-- Populated by JS -->
                     </div>
                 </div>
@@ -263,6 +373,10 @@
             <button class="nav-tab" data-view="progress">
                 <span class="tab-icon">📈</span>
                 <span>PROGRESS</span>
+            </button>
+            <button class="nav-tab" data-view="body">
+                <span class="tab-icon">⚖️</span>
+                <span>BODY</span>
             </button>
             <button class="nav-tab" data-view="history">
                 <span class="tab-icon">📜</span>
@@ -328,24 +442,6 @@
                 </div>
                 <button id="btn-modal-timer-skip" class="btn btn-primary" style="min-height: 52px; font-size: 17px; margin-bottom: 0;">
                     SKIP REST
-                </button>
-            </div>
-        </div>
-
-        <!-- Start Set Pop-up Modal -->
-        <div id="modal-start-set" class="modal-backdrop hidden">
-            <div class="modal-content" style="text-align: center; border-color: var(--accent-green); box-shadow: 0 0 30px rgba(34, 197, 94, 0.3);">
-                <div id="start-set-title" style="font-size: 32px; font-weight: 900; color: var(--accent-green); margin-bottom: 6px;">
-                    START SET 2
-                </div>
-                <div id="start-set-exercise" style="font-size: 24px; font-weight: 900; color: var(--text-white); margin-bottom: 6px; text-transform: uppercase;">
-                    SQUAT
-                </div>
-                <div id="start-set-target" style="font-size: 18px; font-weight: 800; color: var(--accent-blue); margin-bottom: 24px;">
-                    100 KG &bull; 5 REPS
-                </div>
-                <button id="btn-dismiss-start-set" class="btn btn-success" style="font-size: 18px; min-height: 54px; margin-bottom: 0;">
-                    START SET
                 </button>
             </div>
         </div>
@@ -459,6 +555,6 @@
     </div>
 
     <!-- Scripts -->
-    <script type="module" src="js/app.js?v=3.5"></script>
+    <script type="module" src="js/app.js?v=3.6"></script>
 </body>
 </html>

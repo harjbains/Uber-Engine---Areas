@@ -642,11 +642,6 @@ p {
     cursor: pointer;
     touch-action: manipulation;
 }
-    text-overflow: ellipsis;
-    position: relative;
-    cursor: pointer;
-    touch-action: manipulation;
-}
 
 .btn-complete-set:active {
     background: var(--accent-green-active);
@@ -1201,4 +1196,438 @@ p {
 .empty-state-text {
     font-size: var(--font-size-lg);
     font-weight: 700;
+}
+
+/* ==========================================================================
+   STARTING STRENGTH SUGGESTED WEIGHT BANNER & TAGS
+   ========================================================================== */
+
+.suggested-weight-banner {
+    background: rgba(0, 0, 0, 0.34);
+    border: 1px solid rgba(255, 255, 255, 0.32);
+    border-radius: 10px;
+    padding: 8px 12px;
+    margin-bottom: 10px;
+    text-align: left;
+}
+
+.suggested-weight-banner.status-progress {
+    border-color: rgba(74, 222, 128, 0.65);
+}
+
+.suggested-weight-banner.status-deload,
+.suggested-weight-banner.status-layoff,
+.suggested-weight-banner.status-repeat {
+    border-color: rgba(251, 191, 36, 0.75);
+}
+
+.suggested-weight-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.suggested-weight-badge {
+    font-size: 13px;
+    font-weight: 900;
+    color: #ffffff;
+    letter-spacing: 0.4px;
+}
+
+.suggested-weight-reason {
+    font-size: 12px;
+    font-weight: 600;
+    color: #e2e8f0;
+    margin-top: 3px;
+    line-height: 1.3;
+}
+
+.btn-apply-suggested {
+    background: var(--accent-blue);
+    color: #000000;
+    border: none;
+    border-radius: 6px;
+    padding: 4px 10px;
+    font-size: 11px;
+    font-weight: 900;
+    letter-spacing: 0.3px;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.btn-apply-suggested:active {
+    transform: scale(0.96);
+}
+
+.ss-mini-tag {
+    font-size: 11px;
+    font-weight: 800;
+    padding: 2px 7px;
+    border-radius: 6px;
+    text-transform: uppercase;
+}
+
+.ss-mini-tag.progress {
+    background: var(--accent-green-bg);
+    color: #4ade80;
+    border: 1px solid rgba(34, 197, 94, 0.5);
+}
+
+.ss-mini-tag.repeat,
+.ss-mini-tag.deload {
+    background: var(--accent-amber-bg);
+    color: #fcd34d;
+    border: 1px solid rgba(245, 158, 11, 0.5);
+}
+
+/* ==========================================================================
+   PROGRESS HORIZONTAL SWIPE CONTAINER
+   ========================================================================== */
+
+.progress-swipe-area {
+    touch-action: pan-y;
+    will-change: transform, opacity;
+}
+
+.progress-swipe-hint {
+    text-align: center;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--text-dim);
+    margin-bottom: 8px;
+    letter-spacing: 0.3px;
+}
+
+@keyframes slideFromRight {
+    from {
+        opacity: 0.45;
+        transform: translateX(26px);
+    }
+    to {
+        opacity: 1;
+        transform: translateX(0);
+    }
+}
+
+@keyframes slideFromLeft {
+    from {
+        opacity: 0.45;
+        transform: translateX(-26px);
+    }
+    to {
+        opacity: 1;
+        transform: translateX(0);
+    }
+}
+
+.progress-swipe-area.slide-from-right {
+    animation: slideFromRight 0.2s ease-out;
+}
+
+.progress-swipe-area.slide-from-left {
+    animation: slideFromLeft 0.2s ease-out;
+}
+
+/* ==========================================================================
+   BODY WEIGHT, FAT & MEASUREMENTS (CURVED BATHROOM-SCALE DIAL)
+   ========================================================================== */
+
+.body-metric-grid {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 6px;
+    margin-bottom: 12px;
+}
+
+.body-metric-tab {
+    background: var(--bg-card);
+    border: 2px solid var(--border-color);
+    border-radius: 10px;
+    padding: 8px 4px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    cursor: pointer;
+    color: var(--text-white);
+    font-family: inherit;
+    min-height: 56px;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.body-metric-tab.active {
+    background: var(--accent-blue-bg);
+    border-color: var(--accent-blue);
+    box-shadow: 0 0 14px rgba(56, 189, 248, 0.25);
+}
+
+.body-metric-tab-label {
+    font-size: 10px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.3px;
+    color: var(--text-muted);
+    white-space: nowrap;
+}
+
+.body-metric-tab.active .body-metric-tab-label {
+    color: #bae6fd;
+}
+
+.body-metric-tab-val {
+    font-size: 11px;
+    font-weight: 900;
+    color: var(--text-white);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+}
+
+.body-scale-card {
+    background: linear-gradient(180deg, #1b2436 0%, #101724 55%, #0c121e 100%);
+    border-color: #3b4c6b;
+    padding: 12px 12px 14px;
+}
+
+.body-date-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: rgba(0, 0, 0, 0.35);
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    padding: 4px 6px;
+    margin-bottom: 12px;
+}
+
+.btn-body-date {
+    width: 38px;
+    height: 38px;
+    background: var(--bg-input);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    color: var(--text-white);
+    font-size: 15px;
+    font-weight: 900;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.btn-body-date:active:not(:disabled) {
+    background: var(--border-color);
+}
+
+.body-date-display {
+    flex: 1;
+    background: transparent;
+    border: none;
+    color: var(--text-white);
+    font-family: inherit;
+    font-size: 15px;
+    font-weight: 900;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    cursor: pointer;
+    padding: 4px 8px;
+}
+
+.body-date-sub {
+    color: var(--text-muted);
+    font-weight: 700;
+    font-size: 13px;
+}
+
+.body-readout-block {
+    text-align: center;
+    padding: 4px 8px 8px;
+    cursor: pointer;
+}
+
+.body-metric-heading {
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 1px;
+    color: var(--accent-blue);
+    margin-bottom: 2px;
+}
+
+.body-readout-val {
+    font-size: 44px;
+    font-weight: 900;
+    line-height: 1.05;
+    letter-spacing: 0.5px;
+    color: var(--text-white);
+    font-variant-numeric: tabular-nums;
+}
+
+.body-readout-status {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text-muted);
+    margin-top: 2px;
+}
+
+.body-readout-status.logged {
+    color: var(--accent-green);
+}
+
+.body-readout-status.unsaved {
+    color: var(--accent-amber);
+}
+
+.body-unit-pills {
+    display: flex;
+    justify-content: center;
+    gap: 6px;
+    margin-bottom: 10px;
+}
+
+.body-unit-pill {
+    background: rgba(0, 0, 0, 0.35);
+    border: 1px solid var(--border-color);
+    color: var(--text-muted);
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 800;
+    padding: 5px 12px;
+    border-radius: 16px;
+    cursor: pointer;
+    letter-spacing: 0.5px;
+}
+
+.body-unit-pill.active {
+    background: var(--accent-blue);
+    border-color: #ffffff;
+    color: #000000;
+}
+
+.body-scale-dial-wrap {
+    width: 100%;
+    border-radius: 12px;
+    overflow: hidden;
+    border: 2px solid #2b3850;
+    background: #0d131f;
+    box-shadow: inset 0 4px 14px rgba(0, 0, 0, 0.65);
+}
+
+.body-scale-canvas {
+    display: block;
+    width: 100%;
+    height: 175px;
+    touch-action: none;
+    cursor: grab;
+}
+
+.body-scale-canvas:active {
+    cursor: grabbing;
+}
+
+.body-scale-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 8px;
+}
+
+.btn-body-nudge {
+    background: var(--bg-input);
+    border: 1px solid var(--border-color);
+    color: var(--text-white);
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 800;
+    padding: 6px 12px;
+    border-radius: 8px;
+    cursor: pointer;
+    min-width: 54px;
+}
+
+.btn-body-nudge:active {
+    background: var(--border-color);
+}
+
+.body-scale-hint {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--text-muted);
+    text-align: center;
+    flex: 1;
+}
+
+.body-log-item {
+    cursor: pointer;
+}
+
+.body-log-item.active-date {
+    border-color: var(--accent-blue);
+}
+
+.body-log-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 6px;
+}
+
+.body-log-chip {
+    background: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    padding: 3px 8px;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--text-muted);
+}
+
+.body-log-chip strong {
+    color: var(--text-white);
+}
+
+.body-log-chip.weight strong {
+    color: var(--accent-blue);
+}
+
+.body-log-chip.fat strong {
+    color: var(--accent-amber);
+}
+
+.btn-body-delete {
+    background: transparent;
+    border: none;
+    color: var(--text-dim);
+    font-size: 20px;
+    font-weight: 900;
+    line-height: 1;
+    cursor: pointer;
+    padding: 0 4px;
+}
+
+.btn-body-delete:hover,
+.btn-body-delete:active {
+    color: var(--accent-red);
+}
+
+/* Compact bottom nav sizing for 5 tabs on narrow phones */
+@media (max-width: 400px) {
+    .nav-tab {
+        font-size: 10px;
+        letter-spacing: 0.2px;
+    }
+    .body-metric-tab-label {
+        font-size: 9px;
+    }
+    .body-metric-tab-val {
+        font-size: 10px;
+    }
+    .body-readout-val {
+        font-size: 38px;
+    }
 }

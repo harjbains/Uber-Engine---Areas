@@ -10,7 +10,8 @@ const STORAGE_KEYS = {
     SESSIONS: 'ss_sessions_v1',
     EXERCISES: 'ss_exercises_v1',
     SETTINGS: 'ss_settings_v1',
-    ACTIVE_WORKOUT: 'ss_active_workout_v1'
+    ACTIVE_WORKOUT: 'ss_active_workout_v1',
+    BODY_ENTRIES: 'ss_body_entries_v1'
 };
 
 export const DEFAULT_EXERCISES = {
@@ -73,7 +74,9 @@ export const DEFAULT_SETTINGS = {
     maxFailuresBeforeDeload: 3,
     soundEnabled: true,
     vibrateEnabled: true,
-    units: 'kg'
+    units: 'kg',
+    bodyWeightUnit: 'kg',    // 'kg' | 'lbs' | 'st_lb'
+    bodyMeasureUnit: 'cm'    // 'cm' | 'in'
 };
 
 export const WORKOUT_TEMPLATES = {
@@ -219,10 +222,42 @@ class Store {
             if (!res.settings) {
                 await db.upsertSettings(this.settings);
             } else {
-                const mergedSettings = { ...DEFAULT_SETTINGS, ...res.settings };
+                const mergedSettings = {
+                    ...DEFAULT_SETTINGS,
+                    ...res.settings,
+                    // Preserve local body unit preferences (not stored in legacy ss_settings columns)
+                    bodyWeightUnit: this.settings.bodyWeightUnit || DEFAULT_SETTINGS.bodyWeightUnit,
+                    bodyMeasureUnit: this.settings.bodyMeasureUnit || DEFAULT_SETTINGS.bodyMeasureUnit
+                };
                 if (JSON.stringify(mergedSettings) !== JSON.stringify(this.settings)) {
                     this.settings = mergedSettings;
                     this.saveSettings();
+                    dataChanged = true;
+                }
+            }
+
+            // 4. Sync body measurements (if ss_body_measurements table is available)
+            if (Array.isArray(res.bodyEntries)) {
+                const cloudBodyMap = new Map(res.bodyEntries.map(e => [e.id, e]));
+                const localOnlyBody = this.bodyEntries.filter(e => !cloudBodyMap.has(e.id));
+                for (const localEntry of localOnlyBody) {
+                    await db.upsertBodyEntry(localEntry);
+                }
+
+                const mergedBodyMap = new Map();
+                res.bodyEntries.forEach(e => mergedBodyMap.set(e.id, e));
+                this.bodyEntries.forEach(localEntry => {
+                    const cloudEntry = mergedBodyMap.get(localEntry.id);
+                    if (!cloudEntry || new Date(localEntry.updatedAt || 0) > new Date(cloudEntry.updatedAt || 0)) {
+                        mergedBodyMap.set(localEntry.id, localEntry);
+                    }
+                });
+                const mergedBody = Array.from(mergedBodyMap.values()).sort((a, b) =>
+                    String(b.date).localeCompare(String(a.date))
+                );
+                if (JSON.stringify(mergedBody) !== JSON.stringify(this.bodyEntries)) {
+                    this.bodyEntries = mergedBody;
+                    this.saveBodyEntries();
                     dataChanged = true;
                 }
             }
@@ -295,6 +330,25 @@ class Store {
         } else {
             this.activeWorkout = null;
         }
+
+        // Load body measurements history
+        const storedBody = localStorage.getItem(STORAGE_KEYS.BODY_ENTRIES);
+        if (storedBody) {
+            try {
+                this.bodyEntries = JSON.parse(storedBody);
+                if (!Array.isArray(this.bodyEntries)) this.bodyEntries = [];
+            } catch (e) {
+                this.bodyEntries = [];
+                this.saveBodyEntries();
+            }
+        } else {
+            this.bodyEntries = [];
+            this.saveBodyEntries();
+        }
+    }
+
+    saveBodyEntries() {
+        localStorage.setItem(STORAGE_KEYS.BODY_ENTRIES, JSON.stringify(this.bodyEntries));
     }
 
     saveExercises() {
@@ -411,7 +465,7 @@ class Store {
             const reduced = ex.currentWeight * (1 - deloadPct);
             // Round to nearest 2.5 or 1 kg depending on increment
             const step = ex.increment <= 1.0 ? 1.0 : 2.5;
-            const suggestedDeloadWeight = Math.round(reduced / step) * step;
+            const suggestedDeloadWeight = Math.max(20, Math.round(reduced / step) * step);
             return {
                 needed: true,
                 currentWeight: ex.currentWeight,
@@ -422,20 +476,130 @@ class Store {
         return null;
     }
 
-    // Start a new workout session
+    // Mark Rippetoe's Starting Strength Novice Linear Progression suggested weight
+    getSuggestedWeight(exerciseId) {
+        const ex = this.exercises[exerciseId] || DEFAULT_EXERCISES[exerciseId];
+        if (!ex) return null;
+
+        const inc = Number(ex.increment) || 2.5;
+        const step = inc <= 1.0 ? 1.0 : 2.5;
+        const lastPerf = this.getLastExercisePerformance(exerciseId);
+        const deloadInfo = this.getDeloadRecommendation(exerciseId);
+
+        // Count completed sessions for this lift
+        let sessionCount = 0;
+        for (const s of this.sessions) {
+            if (s.exercises && s.exercises.some(e => e.exerciseId === exerciseId)) {
+                sessionCount++;
+            }
+        }
+
+        // Exercise-specific Rippetoe Starting Strength guidance
+        const rippetoeGuides = {
+            squat: sessionCount < 3
+                ? 'SS Novice LP (3×5): Add 2.5 kg each workout (+5 kg early if bar speed stays fast)'
+                : 'SS Novice LP (3×5): Add 2.5 kg every workout; rest 3–5 min between heavy sets',
+            bench_press: 'SS Upper LP (3×5): Add 2.5 kg per session (switch to 1–1.25 kg micro-plates later)',
+            overhead_press: 'SS Press LP (3×5): Add 1.0–1.25 kg micro-jumps; rest 3–5 min for full recovery',
+            deadlift: sessionCount < 3
+                ? 'SS Deadlift LP (1×5): Single heavy work set; +2.5–5 kg early novice jumps'
+                : 'SS Deadlift LP (1×5): Single heavy work set; add 2.5 kg each session',
+            power_clean: 'SS Power Clean (5×3): Fast explosive reps; +1–2.5 kg per session'
+        };
+        const rippetoeTip = rippetoeGuides[exerciseId] || `SS Linear Progression: +${inc} kg when all reps completed`;
+
+        // Rule 1: 3 consecutive failures → 10% Starting Strength reset/deload
+        if (deloadInfo && deloadInfo.needed) {
+            const delta = Number((deloadInfo.suggestedWeight - ex.currentWeight).toFixed(2));
+            return {
+                exerciseId,
+                suggestedWeight: deloadInfo.suggestedWeight,
+                lastWeight: lastPerf ? Number(lastPerf.weight) : ex.currentWeight,
+                delta,
+                status: 'deload',
+                badgeText: `SS RESET (-10%)`,
+                reason: `${deloadInfo.failures} failed sessions — Rippetoe 10% deload to ${deloadInfo.suggestedWeight} kg`,
+                rippetoeTip
+            };
+        }
+
+        // Rule 2: First session (no recorded history yet)
+        if (!lastPerf) {
+            return {
+                exerciseId,
+                suggestedWeight: Number(ex.currentWeight),
+                lastWeight: null,
+                delta: 0,
+                status: 'first',
+                badgeText: 'SS STARTING WEIGHT',
+                reason: 'Day 1 baseline — warm up from empty bar (20 kg) & add weight until bar speed slows slightly',
+                rippetoeTip
+            };
+        }
+
+        const lastWeight = Number(lastPerf.weight);
+        const daysSinceLast = Math.floor((Date.now() - new Date(lastPerf.date).getTime()) / (1000 * 60 * 60 * 24));
+
+        // Rule 3: Last session PASSED (all prescribed reps met)
+        if (lastPerf.completedSuccessfully) {
+            // Layoff check (≥ 14 days away): Rippetoe recommends ~10% lighter return
+            if (daysSinceLast >= 14) {
+                const layoffWeight = Math.max(20, Math.round((lastWeight * 0.9) / step) * step);
+                return {
+                    exerciseId,
+                    suggestedWeight: layoffWeight,
+                    lastWeight,
+                    delta: Number((layoffWeight - lastWeight).toFixed(2)),
+                    status: 'layoff',
+                    badgeText: `SS RETURN (-10%)`,
+                    reason: `${daysSinceLast} days since last session — Starting Strength 10% light return`,
+                    rippetoeTip
+                };
+            }
+
+            const nextWeight = Number((lastWeight + inc).toFixed(2));
+            return {
+                exerciseId,
+                suggestedWeight: nextWeight,
+                lastWeight,
+                delta: inc,
+                status: 'progress',
+                badgeText: `+${inc} KG PROGRESSION`,
+                reason: `Passed ${lastWeight} kg last session → add ${inc} kg (Starting Strength LP)`,
+                rippetoeTip
+            };
+        }
+
+        // Rule 4: Last session FAILED (< 3 consecutive failures) → Repeat same weight
+        return {
+            exerciseId,
+            suggestedWeight: lastWeight,
+            lastWeight,
+            delta: 0,
+            status: 'repeat',
+            badgeText: 'REPEAT WEIGHT',
+            reason: `Missed target reps at ${lastWeight} kg — repeat weight & rest 3–5 min`,
+            rippetoeTip
+        };
+    }
+
+    // Start a new workout session (applies Mark Rippetoe's Starting Strength suggested weights)
     startWorkout(type) {
         const template = WORKOUT_TEMPLATES[type];
         if (!template) throw new Error(`Invalid workout type: ${type}`);
 
         const exercisesData = template.exercises.map(exId => {
             const ex = this.exercises[exId] || DEFAULT_EXERCISES[exId];
+            const suggestion = this.getSuggestedWeight(exId);
+            const targetWeight = suggestion ? suggestion.suggestedWeight : ex.currentWeight;
+
             const sets = [];
             for (let i = 0; i < ex.defaultSets; i++) {
                 sets.push({
                     setNumber: i + 1,
                     targetReps: ex.defaultReps,
                     actualReps: ex.defaultReps,
-                    weight: ex.currentWeight,
+                    weight: targetWeight,
                     completed: false,
                     isWarmup: false
                 });
@@ -444,7 +608,12 @@ class Store {
             return {
                 exerciseId: exId,
                 name: ex.name,
-                weight: ex.currentWeight,
+                weight: targetWeight,
+                suggestedWeight: targetWeight,
+                suggestionStatus: suggestion ? suggestion.status : 'first',
+                suggestionBadge: suggestion ? suggestion.badgeText : 'SS WEIGHT',
+                suggestionReason: suggestion ? suggestion.reason : '',
+                rippetoeTip: suggestion ? suggestion.rippetoeTip : '',
                 targetSets: ex.defaultSets,
                 targetReps: ex.defaultReps,
                 sets: sets,
@@ -727,14 +896,103 @@ class Store {
         };
     }
 
+    // =========================================================================
+    // BODY WEIGHT, FAT & MEASUREMENTS (Stored canonically in metric: kg / % / cm)
+    // =========================================================================
+
+    getBodyEntries() {
+        return [...this.bodyEntries].sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    }
+
+    getBodyEntryByDate(dateKey) {
+        return this.bodyEntries.find(e => e.date === dateKey || e.id === dateKey) || null;
+    }
+
+    getLatestBodyValue(field) {
+        const sorted = this.getBodyEntries();
+        for (const entry of sorted) {
+            if (entry[field] !== null && entry[field] !== undefined && !isNaN(Number(entry[field]))) {
+                return { value: Number(entry[field]), date: entry.date };
+            }
+        }
+        return null;
+    }
+
+    saveBodyEntry(dateKey, partialValues) {
+        const existingIdx = this.bodyEntries.findIndex(e => e.date === dateKey || e.id === dateKey);
+        const now = new Date().toISOString();
+        const fields = ['weightKg', 'bodyFatPct', 'chestCm', 'waistCm', 'hipsCm'];
+
+        let entry;
+        if (existingIdx >= 0) {
+            entry = { ...this.bodyEntries[existingIdx], updatedAt: now };
+        } else {
+            entry = {
+                id: dateKey,
+                date: dateKey,
+                weightKg: null,
+                bodyFatPct: null,
+                chestCm: null,
+                waistCm: null,
+                hipsCm: null,
+                updatedAt: now
+            };
+        }
+
+        fields.forEach(f => {
+            if (Object.prototype.hasOwnProperty.call(partialValues, f)) {
+                const v = partialValues[f];
+                entry[f] = (v === null || v === undefined || isNaN(Number(v))) ? null : Number(Number(v).toFixed(2));
+            }
+        });
+
+        if (existingIdx >= 0) {
+            this.bodyEntries[existingIdx] = entry;
+        } else {
+            this.bodyEntries.unshift(entry);
+        }
+
+        this.bodyEntries.sort((a, b) => String(b.date).localeCompare(String(a.date)));
+        this.saveBodyEntries();
+        this._runCloudOp(() => db.upsertBodyEntry(entry));
+        return entry;
+    }
+
+    deleteBodyEntry(entryId) {
+        this.bodyEntries = this.bodyEntries.filter(e => e.id !== entryId && e.date !== entryId);
+        this.saveBodyEntries();
+        this._runCloudOp(() => db.deleteBodyEntry(entryId));
+    }
+
+    getBodyMetricStats(field) {
+        const valid = this.getBodyEntries()
+            .filter(e => e[field] !== null && e[field] !== undefined && !isNaN(Number(e[field])))
+            .map(e => ({ date: e.date, value: Number(e[field]) }));
+
+        if (valid.length === 0) {
+            return { latest: null, starting: null, change: null, count: 0 };
+        }
+
+        const latest = valid[0].value;
+        const starting = valid[valid.length - 1].value;
+        const change = Number((latest - starting).toFixed(2));
+        return {
+            latest,
+            starting,
+            change,
+            count: valid.length
+        };
+    }
+
     // Backup & Restore
     exportData() {
         return JSON.stringify({
-            version: 1,
+            version: 2,
             exportedAt: new Date().toISOString(),
             exercises: this.exercises,
             sessions: this.sessions,
-            settings: this.settings
+            settings: this.settings,
+            bodyEntries: this.bodyEntries
         }, null, 2);
     }
 
@@ -749,14 +1007,21 @@ class Store {
             if (data.settings) {
                 this.settings = { ...DEFAULT_SETTINGS, ...data.settings };
             }
+            if (Array.isArray(data.bodyEntries)) {
+                this.bodyEntries = data.bodyEntries;
+            }
             this.saveExercises();
             this.saveSessions();
             this.saveSettings();
+            this.saveBodyEntries();
             this._runCloudOp(async () => {
                 await db.upsertExercises(this.exercises);
                 await db.upsertSettings(this.settings);
                 for (const s of this.sessions) {
                     await db.upsertSession(s);
+                }
+                for (const b of this.bodyEntries) {
+                    await db.upsertBodyEntry(b);
                 }
                 return { status: 'ok' };
             });
@@ -770,11 +1035,13 @@ class Store {
     resetAllData(syncCloud = false) {
         this.exercises = JSON.parse(JSON.stringify(DEFAULT_EXERCISES));
         this.sessions = [];
+        this.bodyEntries = [];
         this.settings = JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
         this.activeWorkout = null;
         localStorage.clear();
         this.saveExercises();
         this.saveSessions();
+        this.saveBodyEntries();
         this.saveSettings();
         if (syncCloud) {
             this._runCloudOp(async () => {

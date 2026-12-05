@@ -13,7 +13,7 @@
     <link rel="manifest" href="manifest.webmanifest">
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%23000'/><text x='50' y='65' font-size='48' font-weight='900' fill='%2338bdf8' text-anchor='middle'>SS</text></svg>">
     
-    <link rel="stylesheet" href="css/styles.css?v=3.6">
+    <link rel="stylesheet" href="css/styles.css?v=3.7">
 </head>
 <body>
     <div id="app">
@@ -259,87 +259,191 @@
             <!-- 4. BODY WEIGHT & MEASUREMENTS SCREEN       -->
             <!-- ========================================== -->
             <section id="view-body" class="view-section">
-                <!-- Metric Selector Tabs -->
+                <!-- Separated Input vs Trends & History Mode Switcher -->
+                <div class="body-mode-switcher" role="tablist" aria-label="Body section mode">
+                    <button id="btn-body-mode-log" class="body-mode-btn active" data-body-mode="log" role="tab" aria-selected="true">
+                        ⚖️ LOG &amp; DIAL
+                    </button>
+                    <button id="btn-body-mode-trends" class="body-mode-btn" data-body-mode="trends" role="tab" aria-selected="false">
+                        📈 TRENDS &amp; HISTORY
+                    </button>
+                </div>
+
+                <!-- Metric Selector Tabs (Shared across Log & Trends) -->
                 <div id="body-metric-tabs" class="body-metric-grid">
                     <!-- Populated by JS: Weight, Body Fat, Chest, Waist, Hips -->
                 </div>
 
-                <!-- Curved Bathroom Scale Entry Card -->
-                <div class="card body-scale-card">
-                    <!-- Date Navigation Bar (Modeled after classic scale UI) -->
-                    <div class="body-date-bar">
-                        <button id="btn-body-prev-day" class="btn-body-date" aria-label="Previous day">◀</button>
-                        <button id="btn-body-today" class="body-date-display" title="Tap to jump to Today">
-                            <span id="body-date-weekday">Today</span>
-                            <span id="body-date-full" class="body-date-sub"></span>
+                <!-- ========================================== -->
+                <!-- MODE A: FOCUSED INPUT & CURRENT STATUS     -->
+                <!-- ========================================== -->
+                <div id="body-panel-log" class="body-subpanel active">
+                    <!-- Curved Bathroom Scale Entry Card -->
+                    <div class="card body-scale-card">
+                        <!-- Date Navigation Bar (Modeled after classic scale UI) -->
+                        <div class="body-date-bar">
+                            <button id="btn-body-prev-day" class="btn-body-date" aria-label="Previous day">◀</button>
+                            <button id="btn-body-today" class="body-date-display" title="Tap to jump to Today">
+                                <span id="body-date-weekday">Today</span>
+                                <span id="body-date-full" class="body-date-sub"></span>
+                            </button>
+                            <button id="btn-body-next-day" class="btn-body-date" aria-label="Next day">▶</button>
+                        </div>
+
+                        <!-- Giant Live Value Readout -->
+                        <div class="body-readout-block" id="body-readout-click" title="Tap to change units">
+                            <div id="body-metric-heading" class="body-metric-heading">BODY WEIGHT</div>
+                            <div id="body-readout-val" class="body-readout-val">80.0 kg</div>
+                            <div id="body-readout-status" class="body-readout-status">estimated</div>
+                        </div>
+
+                        <!-- Unit Switcher Pills (mirrors tap-on-scale) -->
+                        <div id="body-unit-pills" class="body-unit-pills">
+                            <!-- Populated by JS -->
+                        </div>
+
+                        <!-- Curved Analog Scale Dial Canvas -->
+                        <div class="body-scale-dial-wrap">
+                            <canvas id="body-scale-canvas" class="body-scale-canvas" aria-label="Swipe left or right to adjust measurement, tap to change units"></canvas>
+                        </div>
+
+                        <!-- Subtle Swipe/Tap Hint + Fine Adjusters -->
+                        <div class="body-scale-footer">
+                            <button id="btn-body-nudge-minus" class="btn-body-nudge" aria-label="Decrease by 0.1">−0.1</button>
+                            <span id="body-scale-hint" class="body-scale-hint">Swipe scale &bull; Tap scale for units</span>
+                            <button id="btn-body-nudge-plus" class="btn-body-nudge" aria-label="Increase by 0.1">+0.1</button>
+                        </div>
+
+                        <!-- Save Measurement Button -->
+                        <button id="btn-save-body-entry" class="btn btn-success" style="margin-top: 12px; margin-bottom: 0;">
+                            ✓ SAVE WEIGHT
                         </button>
-                        <button id="btn-body-next-day" class="btn-body-date" aria-label="Next day">▶</button>
                     </div>
 
-                    <!-- Giant Live Value Readout -->
-                    <div class="body-readout-block" id="body-readout-click" title="Tap to change units">
-                        <div id="body-metric-heading" class="body-metric-heading">BODY WEIGHT</div>
-                        <div id="body-readout-val" class="body-readout-val">80.0 kg</div>
-                        <div id="body-readout-status" class="body-readout-status">estimated</div>
-                    </div>
-
-                    <!-- Unit Switcher Pills (mirrors tap-on-scale) -->
-                    <div id="body-unit-pills" class="body-unit-pills">
-                        <!-- Populated by JS -->
-                    </div>
-
-                    <!-- Curved Analog Scale Dial Canvas -->
-                    <div class="body-scale-dial-wrap">
-                        <canvas id="body-scale-canvas" class="body-scale-canvas" aria-label="Swipe left or right to adjust measurement, tap to change units"></canvas>
-                    </div>
-
-                    <!-- Subtle Swipe/Tap Hint + Fine Adjusters -->
-                    <div class="body-scale-footer">
-                        <button id="btn-body-nudge-minus" class="btn-body-nudge" aria-label="Decrease by 0.1">−0.1</button>
-                        <span id="body-scale-hint" class="body-scale-hint">Swipe scale &bull; Tap scale for units</span>
-                        <button id="btn-body-nudge-plus" class="btn-body-nudge" aria-label="Increase by 0.1">+0.1</button>
-                    </div>
-
-                    <!-- Save Measurement Button -->
-                    <button id="btn-save-body-entry" class="btn btn-success" style="margin-top: 12px; margin-bottom: 0;">
-                        ✓ SAVE WEIGHT
-                    </button>
-                </div>
-
-                <!-- Selected Metric Progress Overview -->
-                <div class="card">
-                    <div class="card-title">
-                        <span id="body-stats-title">WEIGHT OVERVIEW</span>
-                        <span id="body-stats-count" class="text-muted" style="font-size: 13px; font-weight: 700;">0 Logs</span>
-                    </div>
-                    <div class="info-grid" style="margin-bottom: 0;">
-                        <div class="info-item">
-                            <div class="info-label">Latest</div>
-                            <div id="body-stat-latest" class="info-val text-blue">--</div>
+                    <!-- Compact Current Status & Quick Jump to Trends -->
+                    <div id="body-log-status-card" class="card body-log-status-card">
+                        <div class="body-log-status-top">
+                            <div>
+                                <span id="body-log-signal-badge" class="body-signal-pill steady">→ STEADY</span>
+                                <div id="body-log-signal-text" class="body-log-signal-text">Log measurements to track your trend</div>
+                            </div>
+                            <button id="btn-jump-body-trends" class="btn-jump-trends">TRENDS ▶</button>
                         </div>
-                        <div class="info-item">
-                            <div class="info-label">Starting</div>
-                            <div id="body-stat-start" class="info-val">--</div>
-                        </div>
-                        <div class="info-item">
-                            <div class="info-label">Net Change</div>
-                            <div id="body-stat-change" class="info-val text-green">--</div>
-                        </div>
-                        <div class="info-item">
-                            <div class="info-label">Active Unit</div>
-                            <div id="body-stat-unit" class="info-val">KG</div>
+                        <div class="body-quick-deltas">
+                            <div class="body-quick-delta-item">
+                                <span class="body-qd-label">LATEST</span>
+                                <strong id="body-stat-latest" class="body-qd-val text-blue">--</strong>
+                            </div>
+                            <div class="body-quick-delta-item">
+                                <span class="body-qd-label">VS LAST</span>
+                                <strong id="body-qd-prev" class="body-qd-val">--</strong>
+                            </div>
+                            <div class="body-quick-delta-item">
+                                <span class="body-qd-label">3 MONTHS</span>
+                                <strong id="body-qd-quarter" class="body-qd-val">--</strong>
+                            </div>
+                            <div class="body-quick-delta-item">
+                                <span class="body-qd-label">ALL-TIME</span>
+                                <strong id="body-stat-change" class="body-qd-val">--</strong>
+                            </div>
                         </div>
                     </div>
                 </div>
 
-                <!-- Body Measurement History -->
-                <div class="card">
-                    <div class="card-title">
-                        <span>BODY LOGS</span>
-                        <span id="body-history-count" class="text-muted" style="font-size: 13px; font-weight: 700;">0 Entries</span>
+                <!-- ========================================== -->
+                <!-- MODE B: DEDICATED TRENDS, GRAPH & TIMELINE -->
+                <!-- ========================================== -->
+                <div id="body-panel-trends" class="body-subpanel">
+                    <!-- Early-Warning Momentum Banner -->
+                    <div id="body-trend-signal-card" class="body-signal-card steady">
+                        <div class="body-signal-header">
+                            <span id="body-trend-signal-badge" class="body-signal-pill steady">→ HOLDING STEADY</span>
+                            <button id="btn-body-trends-unit" class="btn-inline-unit" title="Tap to switch units">KG ⇄</button>
+                        </div>
+                        <div id="body-trend-signal-title" class="body-signal-title">Weight trend overview</div>
+                        <div id="body-trend-signal-detail" class="body-signal-detail">Select a metric to inspect week-to-week &amp; long-term movement.</div>
                     </div>
-                    <div id="body-history-list" class="progress-simple-list">
-                        <!-- Populated by JS -->
+
+                    <!-- Period-over-Period Comparison Strip (Week / Month / Quarter / Year) -->
+                    <div class="body-period-strip">
+                        <div class="body-period-tile">
+                            <div class="body-period-label">VS LAST</div>
+                            <div id="body-comp-prev" class="body-period-val">--</div>
+                            <div id="body-comp-prev-sub" class="body-period-sub">&nbsp;</div>
+                        </div>
+                        <div class="body-period-tile">
+                            <div class="body-period-label">1 MONTH</div>
+                            <div id="body-comp-month" class="body-period-val">--</div>
+                            <div id="body-comp-month-sub" class="body-period-sub">&nbsp;</div>
+                        </div>
+                        <div class="body-period-tile">
+                            <div class="body-period-label">3 MONTHS</div>
+                            <div id="body-comp-quarter" class="body-period-val">--</div>
+                            <div id="body-comp-quarter-sub" class="body-period-sub">&nbsp;</div>
+                        </div>
+                        <div class="body-period-tile">
+                            <div class="body-period-label">1 YEAR</div>
+                            <div id="body-comp-year" class="body-period-val">--</div>
+                            <div id="body-comp-year-sub" class="body-period-sub">&nbsp;</div>
+                        </div>
+                    </div>
+
+                    <!-- Auto-Zoomed Trend Graph Card -->
+                    <div class="card body-chart-card">
+                        <div class="body-chart-header">
+                            <div>
+                                <div id="body-chart-title" class="body-chart-title">WEIGHT TREND</div>
+                                <div class="body-chart-sub">Auto-zoomed Y-axis &bull; Drag chart to inspect</div>
+                            </div>
+                            <button id="btn-body-chart-expand" class="btn-chart-expand" title="Open fullscreen / landscape chart">
+                                ⛶ LANDSCAPE
+                            </button>
+                        </div>
+
+                        <!-- Timeframe Filter Pills -->
+                        <div id="body-timeframe-pills" class="body-timeframe-pills">
+                            <button class="body-tf-pill" data-tf="3M">3M</button>
+                            <button class="body-tf-pill" data-tf="6M">6M</button>
+                            <button class="body-tf-pill active" data-tf="1Y">1Y</button>
+                            <button class="body-tf-pill" data-tf="3Y">3Y</button>
+                            <button class="body-tf-pill" data-tf="ALL">ALL</button>
+                        </div>
+
+                        <!-- Live Crosshair Inspector Strip -->
+                        <div id="body-chart-inspector" class="body-chart-inspector">
+                            <span id="body-insp-date" class="body-insp-date">--</span>
+                            <strong id="body-insp-val" class="body-insp-val">--</strong>
+                            <span id="body-insp-delta" class="body-insp-delta">--</span>
+                        </div>
+
+                        <!-- Auto-Zoomed Trend Canvas -->
+                        <div class="body-trend-canvas-wrap">
+                            <canvas id="body-trend-canvas" class="body-trend-canvas" aria-label="Auto-zoomed body measurement trend graph"></canvas>
+                        </div>
+
+                        <div class="body-chart-legend">
+                            <span><i class="legend-dot positive"></i> Down (Good)</span>
+                            <span><i class="legend-dot negative"></i> Up (Watch)</span>
+                            <span><i class="legend-dash"></i> Trendline</span>
+                        </div>
+                    </div>
+
+                    <!-- Downward-Scrolling Comparison Timeline Card -->
+                    <div class="card">
+                        <div class="body-timeline-head">
+                            <div>
+                                <div id="body-timeline-title" class="body-chart-title">WEIGHT TIMELINE</div>
+                                <div id="body-history-count" class="body-chart-sub">0 Entries &bull; Newest first</div>
+                            </div>
+                            <div class="body-view-toggle">
+                                <button id="btn-timeline-single" class="body-vt-btn active" data-tl-mode="single">FOCUS</button>
+                                <button id="btn-timeline-table" class="body-vt-btn" data-tl-mode="table">ALL COLS</button>
+                            </div>
+                        </div>
+
+                        <div id="body-history-list" class="body-timeline-list">
+                            <!-- Populated by JS: Clean single-metric comparison rows OR side-by-side table -->
+                        </div>
                     </div>
                 </div>
             </section>
@@ -552,9 +656,36 @@
                 <button class="btn btn-primary" style="margin-top: 10px;" data-close="modal-settings">DONE</button>
             </div>
         </div>
+
+        <!-- Fullscreen / Landscape Body Trend Chart Modal -->
+        <div id="modal-body-chart-full" class="chart-full-overlay hidden" role="dialog" aria-label="Fullscreen Body Trend Graph">
+            <div id="body-chart-full-stage" class="chart-full-stage">
+                <div class="chart-full-topbar">
+                    <div class="chart-full-title-wrap">
+                        <strong id="body-full-chart-title">WEIGHT TREND</strong>
+                        <span id="body-full-chart-inspector" class="chart-full-insp">Touch chart to inspect</span>
+                    </div>
+                    <div class="chart-full-controls">
+                        <div id="body-full-tf-pills" class="body-timeframe-pills compact">
+                            <button class="body-tf-pill" data-tf="3M">3M</button>
+                            <button class="body-tf-pill" data-tf="6M">6M</button>
+                            <button class="body-tf-pill active" data-tf="1Y">1Y</button>
+                            <button class="body-tf-pill" data-tf="3Y">3Y</button>
+                            <button class="body-tf-pill" data-tf="ALL">ALL</button>
+                        </div>
+                        <button id="btn-full-chart-unit" class="btn-full-ctrl">KG ⇄</button>
+                        <button id="btn-full-chart-rotate" class="btn-full-ctrl" title="Rotate 90° for landscape view">↻ ROTATE</button>
+                        <button id="btn-full-chart-close" class="btn-full-ctrl close" aria-label="Close fullscreen chart">✕</button>
+                    </div>
+                </div>
+                <div class="chart-full-canvas-wrap">
+                    <canvas id="body-trend-canvas-full" class="body-trend-canvas-full"></canvas>
+                </div>
+            </div>
+        </div>
     </div>
 
     <!-- Scripts -->
-    <script type="module" src="js/app.js?v=3.6"></script>
+    <script type="module" src="js/app.js?v=3.7"></script>
 </body>
 </html>

@@ -13,6 +13,16 @@ import {
     formatBodyValue,
     formatBodyDelta
 } from './scale-dial.js';
+import {
+    formatShortDate,
+    formatElapsedGap,
+    isLowerPositive,
+    classifyDeltaTone,
+    buildFullMetricSeries,
+    filterSeriesByTimeframe,
+    computeTrendInsights,
+    BodyTrendChart
+} from './body-analytics.js';
 
 const PROGRESS_EXERCISES = ['squat', 'bench_press', 'overhead_press', 'deadlift'];
 
@@ -37,6 +47,14 @@ class App {
         this.bodyDraftValues = {};
         this.bodyDirtyMetrics = new Set();
         this.bodyDial = null;
+        this.bodyMode = 'log'; // 'log' | 'trends'
+        this.bodyTimeframe = '1Y'; // '3M' | '6M' | '1Y' | '3Y' | 'ALL'
+        this.bodyTimelineMode = 'single'; // 'single' | 'table'
+        this.bodyChart = null;
+        this.bodyFullChart = null;
+        this.bodyChartRotated = false;
+        this._lastBodySeries = [];
+        this._lastBodyInsights = null;
 
         this.init();
     }
@@ -1291,6 +1309,269 @@ class App {
                 this.saveCurrentBodyEntry();
             });
         }
+
+        // Separated Mode Switcher: Log & Dial vs Trends & History
+        const btnModeLog = document.getElementById('btn-body-mode-log');
+        const btnModeTrends = document.getElementById('btn-body-mode-trends');
+        const btnJumpTrends = document.getElementById('btn-jump-body-trends');
+        if (btnModeLog) {
+            btnModeLog.addEventListener('click', () => {
+                playClickFeedback();
+                this.setBodyMode('log');
+            });
+        }
+        if (btnModeTrends) {
+            btnModeTrends.addEventListener('click', () => {
+                playClickFeedback();
+                this.setBodyMode('trends');
+            });
+        }
+        if (btnJumpTrends) {
+            btnJumpTrends.addEventListener('click', () => {
+                playClickFeedback();
+                this.setBodyMode('trends');
+            });
+        }
+
+        // Inline & Fullscreen unit switchers inside Trends
+        const btnTrendsUnit = document.getElementById('btn-body-trends-unit');
+        if (btnTrendsUnit) {
+            btnTrendsUnit.addEventListener('click', () => this.cycleActiveBodyUnit());
+        }
+        const btnFullUnit = document.getElementById('btn-full-chart-unit');
+        if (btnFullUnit) {
+            btnFullUnit.addEventListener('click', () => this.cycleActiveBodyUnit());
+        }
+
+        // Timeframe Filter Pills (inline + fullscreen)
+        document.querySelectorAll('#body-timeframe-pills .body-tf-pill, #body-full-tf-pills .body-tf-pill').forEach(pill => {
+            pill.addEventListener('click', () => {
+                playClickFeedback();
+                this.setBodyTimeframe(pill.dataset.tf || '1Y');
+            });
+        });
+
+        // Timeline View Mode Toggle (FOCUS vs ALL COLS)
+        const btnTlSingle = document.getElementById('btn-timeline-single');
+        const btnTlTable = document.getElementById('btn-timeline-table');
+        if (btnTlSingle) {
+            btnTlSingle.addEventListener('click', () => {
+                playClickFeedback();
+                this.setBodyTimelineMode('single');
+            });
+        }
+        if (btnTlTable) {
+            btnTlTable.addEventListener('click', () => {
+                playClickFeedback();
+                this.setBodyTimelineMode('table');
+            });
+        }
+
+        // Auto-Zoomed Trend Charts (inline & fullscreen)
+        const trendCanvas = document.getElementById('body-trend-canvas');
+        if (trendCanvas) {
+            this.bodyChart = new BodyTrendChart(trendCanvas, {
+                onInspect: (pt) => this.updateChartInspector(pt, false)
+            });
+        }
+        const fullCanvas = document.getElementById('body-trend-canvas-full');
+        if (fullCanvas) {
+            this.bodyFullChart = new BodyTrendChart(fullCanvas, {
+                onInspect: (pt) => this.updateChartInspector(pt, true)
+            });
+        }
+
+        // Fullscreen / Landscape Modal Controls
+        const btnExpand = document.getElementById('btn-body-chart-expand');
+        if (btnExpand) {
+            btnExpand.addEventListener('click', () => {
+                playClickFeedback();
+                this.openBodyChartFullscreen();
+            });
+        }
+        const btnFullClose = document.getElementById('btn-full-chart-close');
+        if (btnFullClose) {
+            btnFullClose.addEventListener('click', () => {
+                playClickFeedback();
+                this.closeBodyChartFullscreen();
+            });
+        }
+        const btnFullRotate = document.getElementById('btn-full-chart-rotate');
+        if (btnFullRotate) {
+            btnFullRotate.addEventListener('click', () => {
+                playClickFeedback();
+                this.toggleBodyChartRotation();
+            });
+        }
+
+        const handleViewportChange = () => {
+            if (this.currentView === 'body' && this.bodyMode === 'trends' && this.bodyChart) {
+                requestAnimationFrame(() => this.bodyChart && this.bodyChart.resize());
+            }
+            const fullModal = document.getElementById('modal-body-chart-full');
+            if (fullModal && !fullModal.classList.contains('hidden')) {
+                // If user physically rotated device to landscape, auto-disable software 90° rotation
+                if (window.innerWidth > window.innerHeight && this.bodyChartRotated) {
+                    this.applyBodyChartRotation(false);
+                } else {
+                    requestAnimationFrame(() => this.bodyFullChart && this.bodyFullChart.resize());
+                }
+            }
+        };
+        window.addEventListener('resize', handleViewportChange);
+        window.addEventListener('orientationchange', handleViewportChange);
+        window.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                const fullModal = document.getElementById('modal-body-chart-full');
+                if (fullModal && !fullModal.classList.contains('hidden')) {
+                    this.closeBodyChartFullscreen();
+                }
+            }
+        });
+    }
+
+    setBodyMode(mode) {
+        this.bodyMode = mode === 'trends' ? 'trends' : 'log';
+        this.renderBodyView();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    setBodyTimeframe(tf) {
+        this.bodyTimeframe = tf || '1Y';
+        document.querySelectorAll('.body-tf-pill').forEach(pill => {
+            pill.classList.toggle('active', pill.dataset.tf === this.bodyTimeframe);
+        });
+        const unit = this.getActiveBodyUnit(this.selectedBodyMetric);
+        this.updateBodyCharts(this._lastBodySeries, this._lastBodyInsights, unit);
+    }
+
+    setBodyTimelineMode(mode) {
+        this.bodyTimelineMode = mode === 'table' ? 'table' : 'single';
+        const btnSingle = document.getElementById('btn-timeline-single');
+        const btnTable = document.getElementById('btn-timeline-table');
+        if (btnSingle) btnSingle.classList.toggle('active', this.bodyTimelineMode === 'single');
+        if (btnTable) btnTable.classList.toggle('active', this.bodyTimelineMode === 'table');
+
+        const unit = this.getActiveBodyUnit(this.selectedBodyMetric);
+        this.renderBodyTimeline(this._lastBodySeries, store.getBodyEntries(), unit);
+    }
+
+    updateChartInspector(point, isFull = false) {
+        const unit = this.getActiveBodyUnit(this.selectedBodyMetric);
+        if (!point) {
+            if (isFull) {
+                const el = document.getElementById('body-full-chart-inspector');
+                if (el) el.textContent = 'No points in timeframe';
+            } else {
+                const dEl = document.getElementById('body-insp-date');
+                const vEl = document.getElementById('body-insp-val');
+                const deltaEl = document.getElementById('body-insp-delta');
+                if (dEl) dEl.textContent = '--';
+                if (vEl) vEl.textContent = '--';
+                if (deltaEl) {
+                    deltaEl.textContent = '--';
+                    deltaEl.className = 'body-insp-delta';
+                }
+            }
+            return;
+        }
+
+        const dateLabel = formatShortDate(point.date, true);
+        const valLabel = formatBodyValue(point.value, this.selectedBodyMetric, unit);
+        const hasDelta = point.delta !== null && point.delta !== undefined;
+        const deltaStr = hasDelta
+            ? `${formatBodyDelta(point.delta, this.selectedBodyMetric, unit)} (${formatElapsedGap(point.daysSincePrev)})`
+            : 'First recorded';
+        const tone = hasDelta ? classifyDeltaTone(point.delta, this.selectedBodyMetric) : 'flat';
+
+        if (isFull) {
+            const el = document.getElementById('body-full-chart-inspector');
+            if (el) {
+                el.innerHTML = `<span>${dateLabel}</span> &bull; <strong>${valLabel}</strong> &bull; <span class="tone-${tone}">${deltaStr}</span>`;
+            }
+        } else {
+            const dEl = document.getElementById('body-insp-date');
+            const vEl = document.getElementById('body-insp-val');
+            const deltaEl = document.getElementById('body-insp-delta');
+            if (dEl) dEl.textContent = dateLabel;
+            if (vEl) vEl.textContent = valLabel;
+            if (deltaEl) {
+                deltaEl.textContent = deltaStr;
+                deltaEl.className = `body-insp-delta tone-${tone}`;
+            }
+        }
+    }
+
+    applyBodyChartRotation(rotated) {
+        this.bodyChartRotated = Boolean(rotated);
+        const stage = document.getElementById('body-chart-full-stage');
+        const btnRotate = document.getElementById('btn-full-chart-rotate');
+        if (stage) {
+            stage.classList.toggle('rotated-90', this.bodyChartRotated);
+        }
+        if (btnRotate) {
+            btnRotate.classList.toggle('active', this.bodyChartRotated);
+            btnRotate.textContent = this.bodyChartRotated ? '↻ UPRIGHT' : '↻ ROTATE 90°';
+        }
+        if (this.bodyFullChart) {
+            this.bodyFullChart.setRotated(this.bodyChartRotated);
+            requestAnimationFrame(() => {
+                if (this.bodyFullChart) this.bodyFullChart.resize();
+            });
+        }
+    }
+
+    toggleBodyChartRotation() {
+        this.applyBodyChartRotation(!this.bodyChartRotated);
+    }
+
+    openBodyChartFullscreen() {
+        const modal = document.getElementById('modal-body-chart-full');
+        if (!modal) return;
+        modal.classList.remove('hidden');
+
+        // Auto-rotate 90° when tapped on a portrait phone so "LANDSCAPE" works in 1 tap
+        const isPortraitPhone = window.innerHeight > window.innerWidth && window.innerWidth <= 768;
+        this.applyBodyChartRotation(isPortraitPhone);
+
+        const unit = this.getActiveBodyUnit(this.selectedBodyMetric);
+        this.updateBodyCharts(this._lastBodySeries, this._lastBodyInsights, unit);
+    }
+
+    closeBodyChartFullscreen() {
+        const modal = document.getElementById('modal-body-chart-full');
+        if (modal) modal.classList.add('hidden');
+        this.applyBodyChartRotation(false);
+    }
+
+    updateBodyCharts(fullSeries, insights, unit) {
+        const filtered = filterSeriesByTimeframe(fullSeries || [], this.bodyTimeframe);
+        const signal = insights ? insights.signal : 'steady';
+
+        if (this.bodyChart && this.bodyMode === 'trends') {
+            this.bodyChart.setData({
+                series: filtered,
+                metricKey: this.selectedBodyMetric,
+                unit,
+                signal
+            });
+            requestAnimationFrame(() => {
+                if (this.bodyChart) this.bodyChart.resize();
+            });
+        }
+
+        const fullModal = document.getElementById('modal-body-chart-full');
+        if (this.bodyFullChart && fullModal && !fullModal.classList.contains('hidden')) {
+            this.bodyFullChart.setData({
+                series: filtered,
+                metricKey: this.selectedBodyMetric,
+                unit,
+                signal
+            });
+            requestAnimationFrame(() => {
+                if (this.bodyFullChart) this.bodyFullChart.resize();
+            });
+        }
     }
 
     getActiveBodyUnit(metricKey = this.selectedBodyMetric) {
@@ -1424,6 +1705,23 @@ class App {
         const unit = this.getActiveBodyUnit(this.selectedBodyMetric);
         const { value: canonicalVal, source } = this.getBodyMetricCanonicalValue(this.selectedBodyMetric);
 
+        // 0. Sync separated Mode Switcher (Log & Dial vs Trends & History)
+        const isTrendsMode = this.bodyMode === 'trends';
+        const btnLog = document.getElementById('btn-body-mode-log');
+        const btnTrends = document.getElementById('btn-body-mode-trends');
+        const panelLog = document.getElementById('body-panel-log');
+        const panelTrends = document.getElementById('body-panel-trends');
+        if (btnLog) {
+            btnLog.classList.toggle('active', !isTrendsMode);
+            btnLog.setAttribute('aria-selected', String(!isTrendsMode));
+        }
+        if (btnTrends) {
+            btnTrends.classList.toggle('active', isTrendsMode);
+            btnTrends.setAttribute('aria-selected', String(isTrendsMode));
+        }
+        if (panelLog) panelLog.classList.toggle('active', !isTrendsMode);
+        if (panelTrends) panelTrends.classList.toggle('active', isTrendsMode);
+
         // 1. Render Date Bar
         const parts = this.selectedBodyDate.split('-').map(Number);
         const dt = new Date(parts[0], parts[1] - 1, parts[2]);
@@ -1539,101 +1837,318 @@ class App {
                 : `✓ SAVE ${meta.label.toUpperCase()}`;
         }
 
-        // 6. Configure & Resize Curved Analog Scale Dial
+        // 6. Configure & Resize Curved Analog Scale Dial (only resize when Log panel is visible)
         if (this.bodyDial) {
             this.bodyDial.configure({
                 metricKey: this.selectedBodyMetric,
                 unit,
                 canonicalValue: canonicalVal
             });
-            // Ensure proper sizing once section is visible
-            requestAnimationFrame(() => {
-                if (this.bodyDial) this.bodyDial.resize();
-            });
+            if (!isTrendsMode) {
+                requestAnimationFrame(() => {
+                    if (this.bodyDial) this.bodyDial.resize();
+                });
+            }
         }
 
-        // 7. Render Selected Metric Overview Stats
+        // 7. Compute Full Series & Early-Warning Trend Insights
+        const allEntries = store.getBodyEntries();
+        const fullSeries = buildFullMetricSeries(allEntries, this.selectedBodyMetric);
+        const insights = computeTrendInsights(fullSeries, this.selectedBodyMetric, unit);
         const stats = store.getBodyMetricStats(meta.field);
-        const statsTitle = document.getElementById('body-stats-title');
-        const statsCount = document.getElementById('body-stats-count');
+        this._lastBodySeries = fullSeries;
+        this._lastBodyInsights = insights;
+
+        // 7a. Populate Compact Current Status Card on LOG & DIAL screen
+        const logSignalBadge = document.getElementById('body-log-signal-badge');
+        const logSignalText = document.getElementById('body-log-signal-text');
         const statLatest = document.getElementById('body-stat-latest');
-        const statStart = document.getElementById('body-stat-start');
+        const qdPrev = document.getElementById('body-qd-prev');
+        const qdQuarter = document.getElementById('body-qd-quarter');
         const statChange = document.getElementById('body-stat-change');
-        const statUnit = document.getElementById('body-stat-unit');
 
-        if (statsTitle) statsTitle.textContent = `${meta.label.toUpperCase()} OVERVIEW`;
-        if (statsCount) statsCount.textContent = `${stats.count} Log${stats.count === 1 ? '' : 's'}`;
-        if (statLatest) statLatest.textContent = formatBodyValue(stats.latest, this.selectedBodyMetric, unit);
-        if (statStart) statStart.textContent = formatBodyValue(stats.starting, this.selectedBodyMetric, unit);
-        if (statChange) statChange.textContent = formatBodyDelta(stats.change, this.selectedBodyMetric, unit);
-        if (statUnit) statUnit.textContent = getUnitLabel(this.selectedBodyMetric, unit).toUpperCase();
+        if (logSignalBadge) {
+            logSignalBadge.className = `body-signal-pill ${insights.signal}`;
+            logSignalBadge.textContent = insights.signalBadge;
+        }
+        if (logSignalText) logSignalText.textContent = insights.signalTitle;
+        if (statLatest) {
+            statLatest.textContent = stats.latest !== null
+                ? formatBodyValue(stats.latest, this.selectedBodyMetric, unit)
+                : '--';
+        }
+        if (qdPrev) {
+            qdPrev.textContent = insights.vsPrev ? insights.vsPrev.formattedDelta : '--';
+            qdPrev.className = `body-qd-val ${insights.vsPrev ? `tone-${insights.vsPrev.tone}` : ''}`;
+        }
+        if (qdQuarter) {
+            qdQuarter.textContent = insights.vsQuarter ? insights.vsQuarter.formattedDelta : '--';
+            qdQuarter.className = `body-qd-val ${insights.vsQuarter ? `tone-${insights.vsQuarter.tone}` : ''}`;
+        }
+        if (statChange) {
+            const allTimeTone = stats.change !== null ? classifyDeltaTone(stats.change, this.selectedBodyMetric) : 'flat';
+            statChange.textContent = formatBodyDelta(stats.change, this.selectedBodyMetric, unit);
+            statChange.className = `body-qd-val tone-${allTimeTone}`;
+        }
 
-        // 8. Render Body Measurement History
-        this.renderBodyHistoryList();
+        // 7b. Populate Dedicated TRENDS & HISTORY Screen
+        const trendSignalCard = document.getElementById('body-trend-signal-card');
+        const trendSignalBadge = document.getElementById('body-trend-signal-badge');
+        const trendSignalTitle = document.getElementById('body-trend-signal-title');
+        const trendSignalDetail = document.getElementById('body-trend-signal-detail');
+        const btnTrendsUnit = document.getElementById('btn-body-trends-unit');
+        const btnFullUnit = document.getElementById('btn-full-chart-unit');
+
+        if (trendSignalCard) trendSignalCard.className = `body-signal-card ${insights.signal}`;
+        if (trendSignalBadge) {
+            trendSignalBadge.className = `body-signal-pill ${insights.signal}`;
+            trendSignalBadge.textContent = insights.signalBadge;
+        }
+        if (trendSignalTitle) trendSignalTitle.textContent = insights.signalTitle;
+        if (trendSignalDetail) trendSignalDetail.textContent = insights.signalDetail;
+
+        const unitBtnText = meta.unitGroup === 'percent'
+            ? '%'
+            : `${getUnitLabel(this.selectedBodyMetric, unit).toUpperCase()} ⇄`;
+        if (btnTrendsUnit) {
+            btnTrendsUnit.textContent = unitBtnText;
+            btnTrendsUnit.disabled = meta.unitGroup === 'percent';
+        }
+        if (btnFullUnit) {
+            btnFullUnit.textContent = unitBtnText;
+            btnFullUnit.disabled = meta.unitGroup === 'percent';
+        }
+
+        // Period Comparison Tiles (vs Last, 1 Month, 3 Months, 1 Year)
+        const setPeriodTile = (valId, subId, comp) => {
+            const valEl = document.getElementById(valId);
+            const subEl = document.getElementById(subId);
+            if (!valEl) return;
+            if (!comp) {
+                valEl.textContent = '--';
+                valEl.className = 'body-period-val tone-flat';
+                if (subEl) subEl.textContent = 'No match';
+                return;
+            }
+            valEl.textContent = comp.formattedDelta;
+            valEl.className = `body-period-val tone-${comp.tone}`;
+            if (subEl) subEl.textContent = `vs ${formatShortDate(comp.refDate, true)}`;
+        };
+
+        setPeriodTile('body-comp-prev', 'body-comp-prev-sub', insights.vsPrev);
+        setPeriodTile('body-comp-month', 'body-comp-month-sub', insights.vsMonth);
+        setPeriodTile('body-comp-quarter', 'body-comp-quarter-sub', insights.vsQuarter);
+        setPeriodTile('body-comp-year', 'body-comp-year-sub', insights.vsYear);
+
+        // Chart & Timeline Titles
+        const chartTitle = document.getElementById('body-chart-title');
+        const fullChartTitle = document.getElementById('body-full-chart-title');
+        const timelineTitle = document.getElementById('body-timeline-title');
+        if (chartTitle) chartTitle.textContent = `${meta.label.toUpperCase()} TREND`;
+        if (fullChartTitle) fullChartTitle.textContent = `${meta.label.toUpperCase()} TREND`;
+        if (timelineTitle) timelineTitle.textContent = `${meta.label.toUpperCase()} TIMELINE`;
+
+        // Update legend wording for neutral Chest metric vs lower-is-better metrics
+        const legendEl = document.querySelector('.body-chart-legend');
+        if (legendEl) {
+            if (isLowerPositive(this.selectedBodyMetric)) {
+                legendEl.innerHTML = `
+                    <span><i class="legend-dot positive"></i> Down (Good)</span>
+                    <span><i class="legend-dot negative"></i> Up (Watch)</span>
+                    <span><i class="legend-dash"></i> Trendline</span>
+                `;
+            } else {
+                legendEl.innerHTML = `
+                    <span><i class="legend-dot neutral"></i> Logged Point</span>
+                    <span><i class="legend-dash"></i> Smoothed Trendline</span>
+                `;
+            }
+        }
+
+        // Sync timeframe pills & timeline view toggle
+        document.querySelectorAll('.body-tf-pill').forEach(pill => {
+            pill.classList.toggle('active', pill.dataset.tf === this.bodyTimeframe);
+        });
+        const btnSingle = document.getElementById('btn-timeline-single');
+        const btnTable = document.getElementById('btn-timeline-table');
+        if (btnSingle) btnSingle.classList.toggle('active', this.bodyTimelineMode === 'single');
+        if (btnTable) btnTable.classList.toggle('active', this.bodyTimelineMode === 'table');
+
+        // 8. Update Auto-Zoomed Trend Graph & Downward Comparison Timeline
+        this.updateBodyCharts(fullSeries, insights, unit);
+        this.renderBodyTimeline(fullSeries, allEntries, unit);
     }
 
     renderBodyHistoryList() {
+        const unit = this.getActiveBodyUnit(this.selectedBodyMetric);
+        const allEntries = store.getBodyEntries();
+        const fullSeries = buildFullMetricSeries(allEntries, this.selectedBodyMetric);
+        this.renderBodyTimeline(fullSeries, allEntries, unit);
+    }
+
+    renderBodyTimeline(fullSeries, allEntries, unit) {
         const container = document.getElementById('body-history-list');
         const countEl = document.getElementById('body-history-count');
         if (!container) return;
 
-        const entries = store.getBodyEntries();
-        if (countEl) {
-            countEl.textContent = `${entries.length} Entr${entries.length === 1 ? 'y' : 'ies'}`;
-        }
+        const meta = BODY_METRICS[this.selectedBodyMetric] || BODY_METRICS.weight;
+        const entries = allEntries || store.getBodyEntries();
 
         if (entries.length === 0) {
+            if (countEl) countEl.textContent = '0 Entries';
             container.innerHTML = `
                 <div class="empty-state" style="padding: 24px 12px;">
                     <div class="empty-state-icon" style="font-size: 34px; margin-bottom: 8px;">⚖️</div>
-                    <div class="empty-state-text" style="font-size: 14px;">No body logs yet. Swipe the scale above and tap Save to record your first entry.</div>
+                    <div class="empty-state-text" style="font-size: 14px;">No body logs yet. Switch to Log &amp; Dial to record your first entry.</div>
                 </div>
             `;
             return;
         }
 
-        const weightUnit = this.getActiveBodyUnit('weight');
-        const lengthUnit = this.getActiveBodyUnit('chest');
-        container.innerHTML = '';
+        // MODE 2: Side-by-Side All Columns Comparison Table
+        if (this.bodyTimelineMode === 'table') {
+            if (countEl) {
+                countEl.textContent = `${entries.length} Total Entr${entries.length === 1 ? 'y' : 'ies'} • Tap any row to edit`;
+            }
+            const weightUnit = this.getActiveBodyUnit('weight');
+            const lengthUnit = this.getActiveBodyUnit('chest');
+            const activeField = meta.field;
 
-        entries.forEach(entry => {
-            const parts = String(entry.date).split('-').map(Number);
-            const dt = new Date(parts[0], parts[1] - 1, parts[2]);
-            const dateStr = dt.toLocaleDateString(undefined, {
-                weekday: 'short', day: 'numeric', month: 'short', year: 'numeric'
+            const fmtCell = (val, mKey, mUnit) => {
+                if (val === null || val === undefined || isNaN(Number(val))) return '<span class="tbl-dash">—</span>';
+                return formatBodyValue(Number(val), mKey, mUnit);
+            };
+
+            const tableWrap = document.createElement('div');
+            tableWrap.className = 'body-allcols-wrap';
+            tableWrap.innerHTML = `
+                <table class="body-allcols-table">
+                    <thead>
+                        <tr>
+                            <th>Date</th>
+                            <th class="${activeField === 'weightKg' ? 'col-active' : ''}">Weight</th>
+                            <th class="${activeField === 'waistCm' ? 'col-active' : ''}">Waist</th>
+                            <th class="${activeField === 'hipsCm' ? 'col-active' : ''}">Hips</th>
+                            <th class="${activeField === 'chestCm' ? 'col-active' : ''}">Chest</th>
+                            <th class="${activeField === 'bodyFatPct' ? 'col-active' : ''}">Fat</th>
+                            <th></th>
+                        </tr>
+                    </thead>
+                    <tbody></tbody>
+                </table>
+            `;
+
+            const tbody = tableWrap.querySelector('tbody');
+            entries.forEach(entry => {
+                const tr = document.createElement('tr');
+                if (entry.date === this.selectedBodyDate) tr.className = 'active-date';
+                const dateShort = formatShortDate(entry.date, true);
+                tr.innerHTML = `
+                    <td class="col-date">${dateShort}</td>
+                    <td class="${activeField === 'weightKg' ? 'col-active' : ''}">${fmtCell(entry.weightKg, 'weight', weightUnit)}</td>
+                    <td class="${activeField === 'waistCm' ? 'col-active' : ''}">${fmtCell(entry.waistCm, 'waist', lengthUnit)}</td>
+                    <td class="${activeField === 'hipsCm' ? 'col-active' : ''}">${fmtCell(entry.hipsCm, 'hips', lengthUnit)}</td>
+                    <td class="${activeField === 'chestCm' ? 'col-active' : ''}">${fmtCell(entry.chestCm, 'chest', lengthUnit)}</td>
+                    <td class="${activeField === 'bodyFatPct' ? 'col-active' : ''}">${fmtCell(entry.bodyFatPct, 'body_fat', 'pct')}</td>
+                    <td class="col-del"><button class="btn-body-delete" title="Delete entry" aria-label="Delete entry">&times;</button></td>
+                `;
+
+                tr.addEventListener('click', (e) => {
+                    if (e.target.closest('.btn-body-delete')) return;
+                    playClickFeedback();
+                    this.bodyMode = 'log';
+                    this.setBodyDate(entry.date);
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                });
+
+                const btnDel = tr.querySelector('.btn-body-delete');
+                if (btnDel) {
+                    btnDel.addEventListener('click', (e) => {
+                        e.stopPropagation();
+                        if (confirm(`Delete body measurement log for ${dateShort}?`)) {
+                            store.deleteBodyEntry(entry.id);
+                            this.renderBodyView();
+                        }
+                    });
+                }
+
+                tbody.appendChild(tr);
             });
 
-            const chips = [];
-            if (entry.weightKg !== null && entry.weightKg !== undefined) {
-                chips.push(`<span class="body-log-chip weight">Weight: <strong>${formatBodyValue(entry.weightKg, 'weight', weightUnit)}</strong></span>`);
-            }
-            if (entry.bodyFatPct !== null && entry.bodyFatPct !== undefined) {
-                chips.push(`<span class="body-log-chip fat">Fat: <strong>${formatBodyValue(entry.bodyFatPct, 'body_fat', 'pct')}</strong></span>`);
-            }
-            if (entry.chestCm !== null && entry.chestCm !== undefined) {
-                chips.push(`<span class="body-log-chip">Chest: <strong>${formatBodyValue(entry.chestCm, 'chest', lengthUnit)}</strong></span>`);
-            }
-            if (entry.waistCm !== null && entry.waistCm !== undefined) {
-                chips.push(`<span class="body-log-chip">Waist: <strong>${formatBodyValue(entry.waistCm, 'waist', lengthUnit)}</strong></span>`);
-            }
-            if (entry.hipsCm !== null && entry.hipsCm !== undefined) {
-                chips.push(`<span class="body-log-chip">Hips: <strong>${formatBodyValue(entry.hipsCm, 'hips', lengthUnit)}</strong></span>`);
+            container.innerHTML = '';
+            container.appendChild(tableWrap);
+            return;
+        }
+
+        // MODE 1 (DEFAULT): Clean Single-Metric Downward-Scrolling Trend Timeline
+        const series = fullSeries || [];
+        if (countEl) {
+            countEl.textContent = `${series.length} ${meta.shortLabel} Log${series.length === 1 ? '' : 's'} • Newest first`;
+        }
+
+        if (series.length === 0) {
+            container.innerHTML = `
+                <div class="empty-state" style="padding: 20px 12px;">
+                    <div class="empty-state-text" style="font-size: 14px;">No ${meta.label.toLowerCase()} logs recorded yet.</div>
+                </div>
+            `;
+            return;
+        }
+
+        // Compute min/max across series so horizontal micro-bars clearly visualize progress while scrolling
+        let minVal = Infinity;
+        let maxVal = -Infinity;
+        for (const pt of series) {
+            if (pt.value < minVal) minVal = pt.value;
+            if (pt.value > maxVal) maxVal = pt.value;
+        }
+        const span = Math.max(0.001, maxVal - minVal);
+
+        container.innerHTML = '';
+        const descending = [...series].reverse();
+
+        descending.forEach(pt => {
+            const pct = maxVal === minVal ? 50 : Math.round(((pt.value - minVal) / span) * 100);
+            const barWidth = Math.max(8, Math.min(100, pct));
+            const tone = pt.delta === null ? 'start' : classifyDeltaTone(pt.delta, this.selectedBodyMetric);
+
+            let deltaBadgeText = 'START';
+            if (pt.delta !== null) {
+                const rawDelta = formatBodyDelta(pt.delta, this.selectedBodyMetric, unit);
+                if (tone === 'positive') deltaBadgeText = `↓ ${rawDelta}`;
+                else if (tone === 'negative') deltaBadgeText = `↑ ${rawDelta}`;
+                else if (tone === 'flat') deltaBadgeText = `— ${rawDelta}`;
+                else deltaBadgeText = rawDelta;
             }
 
+            const dateShort = formatShortDate(pt.date, true);
+            const gapLabel = formatElapsedGap(pt.daysSincePrev);
+            const valLabel = formatBodyValue(pt.value, this.selectedBodyMetric, unit);
+
             const row = document.createElement('div');
-            row.className = `progress-log-item body-log-item ${entry.date === this.selectedBodyDate ? 'active-date' : ''}`;
+            row.className = `body-timeline-row tone-${tone} ${pt.date === this.selectedBodyDate ? 'active-date' : ''}`;
             row.innerHTML = `
-                <div class="progress-log-header">
-                    <span class="progress-log-date">${dateStr}</span>
+                <div class="body-tl-date-col">
+                    <div class="body-tl-date">${dateShort}</div>
+                    <div class="body-tl-gap">${gapLabel}</div>
+                </div>
+                <div class="body-tl-val-col">
+                    <div class="body-tl-val">${valLabel}</div>
+                    <div class="body-range-track" aria-hidden="true">
+                        <div class="body-range-fill tone-${tone}" style="width: ${barWidth}%;"></div>
+                    </div>
+                </div>
+                <div class="body-tl-right">
+                    <span class="body-delta-pill tone-${tone}">${deltaBadgeText}</span>
                     <button class="btn-body-delete" title="Delete entry" aria-label="Delete entry">&times;</button>
                 </div>
-                <div class="body-log-chips">${chips.join('')}</div>
             `;
 
             row.addEventListener('click', (e) => {
                 if (e.target.closest('.btn-body-delete')) return;
                 playClickFeedback();
-                this.setBodyDate(entry.date);
+                this.bodyMode = 'log';
+                this.setBodyDate(pt.date);
                 window.scrollTo({ top: 0, behavior: 'smooth' });
             });
 
@@ -1641,8 +2156,8 @@ class App {
             if (btnDel) {
                 btnDel.addEventListener('click', (e) => {
                     e.stopPropagation();
-                    if (confirm(`Delete body measurement log for ${dateStr}?`)) {
-                        store.deleteBodyEntry(entry.id);
+                    if (confirm(`Delete body measurement log for ${dateShort}?`)) {
+                        store.deleteBodyEntry(pt.id);
                         this.renderBodyView();
                     }
                 });

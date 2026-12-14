@@ -24,6 +24,9 @@ import {
     BodyTrendChart
 } from './body-analytics.js';
 
+// App version shown in the header and Settings. Update with: node bump.cjs <version>
+export const APP_VERSION = '3.9';
+
 const PROGRESS_EXERCISES = ['squat', 'bench_press', 'overhead_press', 'deadlift'];
 
 function getLocalDateKey(dateObj = new Date()) {
@@ -60,6 +63,7 @@ class App {
     }
 
     init() {
+        document.querySelectorAll('.app-version-label').forEach(el => { el.textContent = `v${APP_VERSION}`; });
         this.applyAccessibilitySettings();
         this.bindEvents();
         this.registerServiceWorker();

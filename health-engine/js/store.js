@@ -447,6 +447,7 @@ class Store {
             if (exData && exData.sets && exData.sets.length > 0) {
                 return {
                     date: session.date,
+                    workoutType: session.workoutType,
                     weight: exData.weight,
                     sets: exData.sets,
                     completedSuccessfully: exData.completedSuccessfully
@@ -496,15 +497,11 @@ class Store {
 
         // Exercise-specific Rippetoe Starting Strength guidance
         const rippetoeGuides = {
-            squat: sessionCount < 3
-                ? 'SS Novice LP (3×5): Add 2.5 kg each workout (+5 kg early if bar speed stays fast)'
-                : 'SS Novice LP (3×5): Add 2.5 kg every workout; rest 3–5 min between heavy sets',
-            bench_press: 'SS Upper LP (3×5): Add 2.5 kg per session (switch to 1–1.25 kg micro-plates later)',
-            overhead_press: 'SS Press LP (3×5): Add 1.0–1.25 kg micro-jumps; rest 3–5 min for full recovery',
-            deadlift: sessionCount < 3
-                ? 'SS Deadlift LP (1×5): Single heavy work set; +2.5–5 kg early novice jumps'
-                : 'SS Deadlift LP (1×5): Single heavy work set; add 2.5 kg each session',
-            power_clean: 'SS Power Clean (5×3): Fast explosive reps; +1–2.5 kg per session'
+            squat: `SS Novice LP (3×5): Add ${inc} kg each workout (Workout A or B); rest 3–5 min between heavy sets`,
+            bench_press: `SS Upper LP (3×5): Add ${inc} kg per session`,
+            overhead_press: `SS Press LP (3×5): Add ${inc} kg per session; rest 3–5 min for full recovery`,
+            deadlift: `SS Deadlift LP (1×5): Single heavy work set; add ${inc} kg each session (Workout A or B)`,
+            power_clean: `SS Power Clean (5×3): Fast explosive reps; add ${inc} kg per session`
         };
         const rippetoeTip = rippetoeGuides[exerciseId] || `SS Linear Progression: +${inc} kg when all reps completed`;
 
@@ -565,7 +562,7 @@ class Store {
                 delta: inc,
                 status: 'progress',
                 badgeText: `+${inc} KG PROGRESSION`,
-                reason: `Passed ${lastWeight} kg last session → add ${inc} kg (Starting Strength LP)`,
+                reason: `Passed ${lastWeight} kg last session (Workout ${lastPerf.workoutType || '?'}) → add ${inc} kg (Starting Strength LP)`,
                 rippetoeTip
             };
         }
@@ -578,7 +575,7 @@ class Store {
             delta: 0,
             status: 'repeat',
             badgeText: 'REPEAT WEIGHT',
-            reason: `Missed target reps at ${lastWeight} kg — repeat weight & rest 3–5 min`,
+            reason: `Missed target reps at ${lastWeight} kg last session (Workout ${lastPerf.workoutType || '?'}) — repeat weight & rest 3–5 min`,
             rippetoeTip
         };
     }
@@ -879,7 +876,9 @@ class Store {
             }
         });
 
-        const currentWeight = ex.currentWeight;
+        // Use the same unified next-weight suggestion shown on the Workout A/B buttons
+        const suggestion = this.getSuggestedWeight(exerciseId);
+        const currentWeight = suggestion ? suggestion.suggestedWeight : ex.currentWeight;
         const startingWeight = ex.startingWeight;
         const totalIncrease = Math.max(0, currentWeight - startingWeight);
 

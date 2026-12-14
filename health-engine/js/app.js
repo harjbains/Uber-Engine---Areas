@@ -520,11 +520,12 @@ class App {
 
         // Starting Strength Suggested Weight Banner (Mark Rippetoe NLP)
         const liveSuggestion = store.getSuggestedWeight(currentEx.exerciseId);
-        const suggestedW = currentEx.suggestedWeight !== undefined
-            ? Number(currentEx.suggestedWeight)
-            : (liveSuggestion ? liveSuggestion.suggestedWeight : Number(weight));
-        const suggestionReason = currentEx.suggestionReason || (liveSuggestion ? liveSuggestion.reason : '');
-        const suggestionStatus = currentEx.suggestionStatus || (liveSuggestion ? liveSuggestion.status : 'first');
+        // Always use the live, unified suggestion (latest session of this lift from Workout A or B)
+        const suggestedW = liveSuggestion
+            ? liveSuggestion.suggestedWeight
+            : (currentEx.suggestedWeight !== undefined ? Number(currentEx.suggestedWeight) : Number(weight));
+        const suggestionReason = (liveSuggestion ? liveSuggestion.reason : '') || currentEx.suggestionReason || '';
+        const suggestionStatus = (liveSuggestion ? liveSuggestion.status : '') || currentEx.suggestionStatus || 'first';
         const suggestedLabelEl = document.getElementById('active-suggested-label');
         const suggestedReasonEl = document.getElementById('active-suggested-reason');
         const btnApplySuggested = document.getElementById('btn-apply-suggested');
@@ -782,7 +783,8 @@ class App {
             if (ex.id !== currentEx.exerciseId) {
                 const btn = document.createElement('button');
                 btn.className = 'btn btn-secondary';
-                btn.textContent = `Replace with ${ex.name} (${ex.currentWeight} KG)`;
+                const sug = store.getSuggestedWeight(ex.id);
+                btn.textContent = `Replace with ${ex.name} (${sug ? sug.suggestedWeight : ex.currentWeight} KG)`;
                 btn.addEventListener('click', () => {
                     this.substituteExercise(ex.id);
                     this.closeModal('modal-substitute');
@@ -840,9 +842,9 @@ class App {
         const currentEx = active.exercises[active.currentExerciseIndex];
         if (!currentEx) return;
         const liveSuggestion = store.getSuggestedWeight(currentEx.exerciseId);
-        const targetWeight = currentEx.suggestedWeight !== undefined
-            ? Number(currentEx.suggestedWeight)
-            : (liveSuggestion ? liveSuggestion.suggestedWeight : currentEx.weight);
+        const targetWeight = liveSuggestion
+            ? liveSuggestion.suggestedWeight
+            : (currentEx.suggestedWeight !== undefined ? Number(currentEx.suggestedWeight) : currentEx.weight);
         store.updateExerciseWeight(targetWeight);
         this.renderWorkoutView();
         this.showToast(`Applied SS suggested weight: ${targetWeight} KG`);

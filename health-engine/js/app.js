@@ -23,9 +23,10 @@ import {
     computeTrendInsights,
     BodyTrendChart
 } from './body-analytics.js';
+import { setupPullToRefresh } from './pull-refresh.js';
 
 // App version shown in the header and Settings. Update with: node bump.cjs <version>
-export const APP_VERSION = '3.9';
+export const APP_VERSION = '4.0';
 
 const PROGRESS_EXERCISES = ['squat', 'bench_press', 'overhead_press', 'deadlift'];
 
@@ -63,6 +64,7 @@ class App {
     }
 
     init() {
+        setupPullToRefresh();
         document.querySelectorAll('.app-version-label').forEach(el => { el.textContent = `v${APP_VERSION}`; });
         this.applyAccessibilitySettings();
         this.bindEvents();

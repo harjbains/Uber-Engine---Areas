@@ -2485,3 +2485,33 @@ p {
         padding: 3px 6px;
     }
 }
+
+/* Pull-down force refresh indicator */
+#pull-refresh-indicator {
+    position: fixed;
+    top: 8px;
+    left: 50%;
+    z-index: 9999;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 14px;
+    border-radius: 20px;
+    background: var(--bg-card);
+    border: 1px solid var(--border-color);
+    color: var(--text-muted);
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 0.4px;
+    text-transform: uppercase;
+    white-space: nowrap;
+    pointer-events: none;
+    opacity: 0;
+    transform: translate(-50%, -60px);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+}
+#pull-refresh-indicator .ptr-arrow { transition: transform 0.2s ease; }
+#pull-refresh-indicator.ready { color: var(--accent-blue); border-color: var(--accent-blue); }
+#pull-refresh-indicator.ready .ptr-arrow { transform: rotate(180deg); }
+#pull-refresh-indicator.refreshing .ptr-arrow { animation: ptr-spin 0.8s linear infinite; }
+@keyframes ptr-spin { to { transform: rotate(360deg); } }

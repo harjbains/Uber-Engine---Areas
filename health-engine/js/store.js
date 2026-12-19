@@ -451,17 +451,29 @@ class Store {
         localStorage.setItem(STORAGE_KEYS.EXERCISES, JSON.stringify(this.exercises));
     }
 
-    // Adds the PureHim 6-day plan once per device. Fixed ids mean a plan that already
-    // arrived from another device (or was deleted, which archives it) is left alone.
+    // Makes sure the PureHim 6-day plan is present (fixed ids, so it is never duplicated and a
+    // deleted day, which is archived, stays deleted). Once per device, it also retires Workout A/B:
+    // they are archived, not removed, so their history and lift weights are kept.
     addPlanOnce() {
-        const flagKey = 'ss_plans_added_v1';
-        let added = [];
-        try { added = JSON.parse(localStorage.getItem(flagKey) || '[]'); } catch (e) { added = []; }
-        if (added.includes(PUREHIM_PLAN_KEY)) return false;
         const changed = this.addPureHimPlan();
-        added.push(PUREHIM_PLAN_KEY);
-        localStorage.setItem(flagKey, JSON.stringify(added));
-        return changed;
+        const flagKey = 'ss_plans_added_v1';
+        let done = [];
+        try { done = JSON.parse(localStorage.getItem(flagKey) || '[]'); } catch (e) { done = []; }
+        if (done.includes('purehim_replace_ab_v1')) return changed;
+        const plan = this.routines.filter(r => r.id.startsWith('r_purehim_') && !r.archived);
+        let retired = false;
+        if (plan.length) {
+            this.routines.forEach(r => {
+                if ((r.id === 'A' || r.id === 'B') && !r.archived) { r.archived = true; retired = true; }
+            });
+            // plan days first, in Mon–Sat order
+            const rest = this.routines.filter(r => !r.id.startsWith('r_purehim_'));
+            this.routines = [...this.routines.filter(r => r.id.startsWith('r_purehim_')), ...rest];
+            this.saveRoutines();
+        }
+        done.push(PUREHIM_PLAN_KEY, 'purehim_replace_ab_v1');
+        localStorage.setItem(flagKey, JSON.stringify(done));
+        return changed || retired;
     }
 
     addPureHimPlan() {
@@ -568,6 +580,8 @@ class Store {
             this.applyConfigSnapshot(res.config.data);
             this.configUpdatedAt = res.config.updatedAt;
             localStorage.setItem(STORAGE_KEYS.CONFIG_UPDATED_AT, this.configUpdatedAt);
+            // an older copy from another device may predate the plan: add it back
+            this.addPureHimPlan();
             return { status: 'ok', changed: before !== JSON.stringify(this.getConfigSnapshot()) };
         }
         if (localTime > cloudTime) {

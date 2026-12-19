@@ -4,6 +4,8 @@
  * is kept in this device's IndexedDB and referenced as "idb:<key>".
  */
 
+import { isExerciseDbMedia, resolveExerciseDbGif } from './exercisedb.js';
+
 const DB_NAME = 'ss_media_v1';
 const STORE_NAME = 'media';
 const objectUrlCache = new Map();
@@ -50,6 +52,7 @@ export function isLocalMedia(url) {
 // Resolves a stored media reference to something an <img>/<video> can show
 export async function resolveMediaSrc(url) {
     if (!url) return '';
+    if (isExerciseDbMedia(url)) return resolveExerciseDbGif(url);
     if (!isLocalMedia(url)) return url;
     if (objectUrlCache.has(url)) return objectUrlCache.get(url);
     const blob = await readLocalMedia(url.slice(4));

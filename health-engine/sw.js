@@ -3,18 +3,19 @@
  * Enables offline execution and caching for Android PWA installation
  */
 
-const CACHE_NAME = 'ss-tracker-v4.2';
+const CACHE_NAME = 'ss-tracker-v4.3';
 const ASSETS_TO_CACHE = [
     './',
     './index.html',
-    './css/styles.css?v=4.2',
-    './js/app.js?v=4.2',
+    './css/styles.css?v=4.3',
+    './js/app.js?v=4.3',
     './js/store.js',
     './js/scale-dial.js',
     './js/body-analytics.js',
     './js/db.js',
     './js/audio.js',
     './js/media.js',
+    './js/exercisedb.js',
     './js/plates.js',
     './js/library-ui.js',
     './manifest.webmanifest',
@@ -47,6 +48,8 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
     // Only cache GET requests
     if (event.request.method !== 'GET') return;
+    // Leave other sites (Supabase, ExerciseDB GIFs) to the browser
+    if (new URL(event.request.url).origin !== self.location.origin) return;
 
     event.respondWith(
         caches.match(event.request).then((cachedResponse) => {

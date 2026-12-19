@@ -7,7 +7,7 @@ import { store, getIncrement, getEquipment, getEquipmentLabel, EQUIPMENT_TYPES, 
 import { db } from './db.js';
 import { playClickFeedback } from './audio.js';
 import { createMediaElement, saveLocalMedia, guessMediaType, isLocalMedia } from './media.js';
-import { searchWithAliases, aliasQueries, rankMatches, findBestMatch, exerciseDbRef, isExerciseDbMedia } from './exercisedb.js';
+import { searchWithAliases, aliasQueries, describeError, rankMatches, findBestMatch, exerciseDbRef, isExerciseDbMedia } from './exercisedb.js';
 
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 
@@ -337,7 +337,7 @@ export class LibraryUI {
                 if (mine !== seq) return;
                 console.warn('ExerciseDB search failed:', e);
                 results = [];
-                status = "Couldn't reach ExerciseDB. Check your connection and try again.";
+                status = describeError(e);
             }
             sheet.rerender();
         };
@@ -371,6 +371,7 @@ export class LibraryUI {
     openDemoFinder(onDone) {
         const list = store.getLibraryExercises().filter(ex => !ex.mediaUrl);
         const picks = {};   // exerciseId -> item | null (none found) | undefined (looking)
+        const failed = {};  // exerciseId -> error text
         let saved = 0;
         const sheet = this.openSheet('FIND GIFS', (body, s) => {
             body.appendChild(h('p', { class: 'lib-hint', text: 'Best guesses from ExerciseDB. Tap USE to keep one, or CHANGE to pick another.' }));
@@ -393,7 +394,7 @@ export class LibraryUI {
                 body.appendChild(h('div', { class: 'edb-row' }, thumb,
                     h('span', { class: 'lib-ex-text' },
                         h('span', { class: 'lib-ex-name', text: ex.name }),
-                        h('span', { class: 'lib-ex-detail', text: pick ? pick.name : pick === undefined ? 'Looking…' : 'No match found' })),
+                        h('span', { class: 'lib-ex-detail', text: pick ? pick.name : pick === undefined ? 'Looking…' : (failed[ex.id] || 'No match found') })),
                     h('span', { class: 'edb-row-actions' },
                         pick ? h('button', { class: 'lib-edit-btn', text: 'USE', onclick: () => { playClickFeedback(); apply(pick); } }) : null,
                         h('button', {
@@ -421,7 +422,7 @@ export class LibraryUI {
         (async () => {
             for (const ex of list) {
                 try { picks[ex.id] = await findBestMatch(ex.name, getEquipment(ex)); }
-                catch (e) { picks[ex.id] = null; }
+                catch (e) { picks[ex.id] = null; failed[ex.id] = describeError(e); }
                 if (document.body.contains(sheet.el)) sheet.rerender();
             }
         })();

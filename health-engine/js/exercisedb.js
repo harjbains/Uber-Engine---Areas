@@ -8,7 +8,7 @@
 
 export const EDB_BASE = 'https://oss.exercisedb.dev/api/v1';
 const CACHE_KEY = 'ss_edb_cache_v1';
-const MAX_AGE_MS = 3 * 24 * 60 * 60 * 1000;
+const MAX_AGE_MS = 6 * 24 * 60 * 60 * 1000;
 const pending = new Map();
 
 export function isExerciseDbMedia(url) {
@@ -55,10 +55,53 @@ function clean(item) {
     };
 }
 
-async function getJson(url) {
-    const res = await fetch(url, { headers: { Accept: 'application/json' } });
-    if (!res.ok) throw new Error(`ExerciseDB ${res.status}`);
-    return res.json();
+// The free API is rate limited, so requests go out one at a time with a short gap,
+// and a "too many requests" answer is retried after a pause.
+const GAP_MS = 350;
+let queue = Promise.resolve();
+let lastAt = 0;
+const wait = (ms) => new Promise(r => setTimeout(r, ms));
+let limitSupported = null; // unknown until the first search
+
+export class ExerciseDbError extends Error {
+    constructor(message, status) { super(message); this.status = status; }
+}
+
+function getJson(url) {
+    const run = async () => {
+        for (let attempt = 0; attempt < 2; attempt++) {
+            const since = Date.now() - lastAt;
+            if (since < GAP_MS) await wait(GAP_MS - since);
+            lastAt = Date.now();
+            let res;
+            try {
+                res = await fetch(url, { headers: { Accept: 'application/json' } });
+            } catch (e) {
+                throw new ExerciseDbError('network', 0);
+            }
+            if (res.status === 429) {
+                const after = Number(res.headers.get('retry-after'));
+                await wait(Number.isFinite(after) && after > 0 ? Math.min(after, 10) * 1000 : 1500 * (attempt + 1));
+                continue;
+            }
+            if (!res.ok) throw new ExerciseDbError(`http ${res.status}`, res.status);
+            return res.json();
+        }
+        throw new ExerciseDbError('busy', 429);
+    };
+    const p = queue.then(run, run);
+    queue = p.catch(() => {});
+    return p;
+}
+
+/** A short, plain explanation of a failed request. */
+export function describeError(e) {
+    const status = e && e.status;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return "You're offline. Try again when you have signal.";
+    if (status === 429) return 'ExerciseDB is busy (too many searches). Wait a minute and try again.';
+    if (status >= 500) return `ExerciseDB is having problems right now (error ${status}). Try again later.`;
+    if (status) return `ExerciseDB refused the search (error ${status}).`;
+    return "Couldn't reach ExerciseDB. Check your connection and try again.";
 }
 
 /** Search ExerciseDB by name. Resolves to [{exerciseId, name, gifUrl, equipments, ...}]. */
@@ -66,10 +109,18 @@ export async function searchExerciseDb(query) {
     const q = String(query || '').trim();
     if (!q) return [];
     const base = `${EDB_BASE}/exercises/search?search=${encodeURIComponent(q)}`;
-    // Ask for more than the default page; if the API rejects the limit, fall back to a plain search
+    // Ask for more than the default page where the API allows it; remember if it doesn't
     let json;
-    try { json = await getJson(`${base}&limit=50`); }
-    catch (e) { json = await getJson(base); }
+    if (limitSupported !== false) {
+        try {
+            json = await getJson(`${base}&limit=50`);
+            limitSupported = true;
+        } catch (e) {
+            if (!(e.status >= 400 && e.status < 500 && e.status !== 429)) throw e;
+            limitSupported = false;
+        }
+    }
+    if (!json) json = await getJson(base);
     const items = toList(json).map(clean).filter(Boolean);
     items.forEach(remember);
     return items;
@@ -98,8 +149,16 @@ export function aliasQueries(query) {
 /** Searches the name plus ExerciseDB's own names for common lifts, merged without repeats. */
 export async function searchWithAliases(query) {
     const queries = [String(query || '').trim(), ...aliasQueries(query)].filter(Boolean);
-    const settled = await Promise.allSettled(queries.map(q => searchExerciseDb(q)));
+    const settled = [];
+    for (const q of queries) {
+        try { settled.push({ status: 'fulfilled', value: await searchExerciseDb(q) }); }
+        catch (e) {
+            settled.push({ status: 'rejected', reason: e });
+            if (!e.status || e.status === 429 || e.status >= 500) break; // service down or busy: don't pile on
+        }
+    }
     if (settled.every(r => r.status === 'rejected')) throw settled[0].reason;
+    while (settled.length < queries.length) settled.push({ status: 'rejected' });
     const seen = new Set();
     const out = [];
     // alias results first: they are the standard version of the lift

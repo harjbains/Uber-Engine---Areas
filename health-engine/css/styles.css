@@ -4569,3 +4569,15 @@ html.text-scaled-big .pc-plate-grid {
 html.text-scaled-big .pc-actions {
     grid-template-columns: 1fr;
 }
+
+/* v4.2.1: stop iPhone zooming the page on quick repeated taps (weight buttons,
+   plate grid) and on focusing a small text box. */
+html, body, *, *::before, *::after {
+    touch-action: manipulation;
+}
+input, select, textarea {
+    font-size: max(16px, 1em);
+}
+.form-input, .lib-url-row .form-input {
+    font-size: max(16px, var(--font-size-lg));
+}

@@ -159,6 +159,20 @@ assert(store.getSettings().theme === 'light', 'Light theme is the default');
 store.setTheme('dark');
 assert(store.getConfigSnapshot().theme === 'dark', 'Theme syncs with the app config');
 
+// --- v4.2 equipment + plates ---
+const { getEquipment } = await import('./js/store.js');
+const { computeLoading, describeSide } = await import('./js/plates.js');
+assert(getEquipment(store.getExercise('squat')) === 'barbell', 'Squat counts as barbell by default');
+const curl = store.createExercise({ name: 'EZ Curl', equipment: 'ez_bar' });
+assert(getEquipment(curl) === 'ez_bar', 'Custom exercise keeps its equipment');
+store.saveExerciseDetails(curl.id, { equipment: 'dumbbells' });
+assert(getEquipment(store.getExercise(curl.id)) === 'dumbbells', 'Equipment can be changed');
+assert(store.getConfigSnapshot().exerciseMeta[curl.id].equipment === 'dumbbells', 'Equipment syncs with the app config');
+assert(describeSide(computeLoading(100).perSide) === '25 + 15', '100 kg = 25 + 15 each side');
+assert(describeSide(computeLoading(96).perSide) === '25 + 10 + 2.5 + 0.5', '96 kg = 25 + 10 + 2.5 + 0.5 each side');
+assert(computeLoading(20).perSide.length === 0, '20 kg is the empty bar');
+assert(computeLoading(23).exact && describeSide(computeLoading(23).perSide) === '1 + 0.5', 'Micro plates cover small jumps');
+
 if (failed) {
     console.error(`\n${failed} test(s) failed`);
     process.exit(1);

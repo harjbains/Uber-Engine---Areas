@@ -2,7 +2,8 @@
  * Starting Strength Tracker - Main Application Controller
  */
 
-import { store, DEFAULT_EXERCISES, getIncrement } from './store.js';
+import { store, DEFAULT_EXERCISES, getIncrement, getEquipment, getEquipmentLabel } from './store.js';
+import { BAR_WEIGHT, PLATES, computeLoading, describeSide, renderBarbell } from './plates.js';
 import { LibraryUI } from './library-ui.js';
 import { createMediaElement } from './media.js';
 import { playTimerCompleteBeep, playClickFeedback } from './audio.js';
@@ -27,7 +28,7 @@ import {
 } from './body-analytics.js';
 
 // App version shown in the header and Settings. Update with: node bump.cjs <version>
-export const APP_VERSION = '4.1';
+export const APP_VERSION = '4.2';
 
 const CORE_PROGRESS_EXERCISES = ['squat', 'bench_press', 'overhead_press', 'deadlift'];
 
@@ -253,6 +254,10 @@ class App {
         // Active Workout View Buttons
         document.getElementById('container-weight-click').addEventListener('click', () => {
             playClickFeedback();
+            if (this.currentExerciseIsBarbell()) {
+                this.openPlateCalculator();
+                return;
+            }
             this.openDirectWeightModal();
         });
 
@@ -559,7 +564,7 @@ class App {
                 const work = last ? last.sets.filter(st => !st.isWarmup) : [];
                 if (work.length) w = work[work.length - 1].weight;
             }
-            sub.textContent = `${item.sets} × ${item.reps} reps` + (Number(w) > 0 ? ` · ${w} kg` : '');
+            sub.textContent = `${getEquipmentLabel(ex)} · ${item.sets} × ${item.reps} reps` + (Number(w) > 0 ? ` · ${w} kg` : '');
             text.append(name, sub);
             row.appendChild(text);
             row.addEventListener('click', () => {
@@ -835,7 +840,9 @@ class App {
                     e.stopPropagation();
                     playClickFeedback();
                     this.selectSet(idx);
-                    if (selected) this.openModal('modal-set-editor');
+                    if (!selected) return;
+                    if (label.startsWith('Weight') && this.currentExerciseIsBarbell()) this.openPlateCalculator();
+                    else this.openModal('modal-set-editor');
                 });
                 return b;
             };
@@ -965,6 +972,123 @@ class App {
 
         store.updateExerciseWeight(newWeight);
         this.renderWorkoutView();
+    }
+
+    currentExerciseIsBarbell() {
+        const active = store.getActiveWorkout();
+        const ex = active && active.exercises[active.currentExerciseIndex];
+        return Boolean(ex && getEquipment(store.getExercise(ex.exerciseId)) === 'barbell');
+    }
+
+    // Barbell calculator: shows the plates for each side and lets you build the weight
+    openPlateCalculator() {
+        const getSet = () => {
+            const a = store.getActiveWorkout();
+            const ex = a && a.exercises[a.currentExerciseIndex];
+            return { ex, set: ex && ex.sets[a.currentSetIndex] };
+        };
+        const setWeight = (w) => {
+            store.updateExerciseWeight(Math.max(BAR_WEIGHT, Math.round(w * 100) / 100));
+            this.renderWorkoutView();
+        };
+
+        this.library.openSheet('BARBELL', (body, sheet) => {
+            const { ex, set } = getSet();
+            if (!ex || !set) { sheet.close(); return; }
+            const weight = Number(set.weight) || 0;
+            const load = computeLoading(weight, BAR_WEIGHT);
+            const fmt = (n) => (n % 1 === 0 ? String(n) : String(Math.round(n * 100) / 100));
+
+            const title = document.createElement('div');
+            title.className = 'pc-sub';
+            title.textContent = `${ex.name} · ${set.isWarmup ? `Warm-up ${set.setNumber}` : `Set ${set.setNumber}`}`;
+            body.appendChild(title);
+
+            const big = document.createElement('button');
+            big.className = 'pc-total';
+            big.setAttribute('aria-label', 'Type a weight');
+            big.innerHTML = '';
+            const num = document.createElement('span');
+            num.textContent = fmt(weight);
+            const unit = document.createElement('small');
+            unit.textContent = ' kg';
+            big.append(num, unit);
+            big.addEventListener('click', () => {
+                sheet.close();
+                this.openDirectWeightModal();
+            });
+            body.appendChild(big);
+
+            body.appendChild(renderBarbell(load.perSide));
+
+            const side = document.createElement('div');
+            side.className = 'pc-side-text';
+            side.textContent = load.belowBar
+                ? `Below the ${BAR_WEIGHT} kg bar`
+                : `Each side: ${describeSide(load.perSide)}${load.perSide.length ? ' kg' : ''} · Bar ${BAR_WEIGHT} kg`;
+            body.appendChild(side);
+            if (!load.exact && !load.belowBar) {
+                const warn = document.createElement('div');
+                warn.className = 'pc-warn';
+                warn.textContent = `Closest you can load is ${fmt(load.total)} kg.`;
+                const fix = document.createElement('button');
+                fix.className = 'fx-link-btn';
+                fix.textContent = `Use ${fmt(load.total)} kg`;
+                fix.addEventListener('click', () => { setWeight(load.total); sheet.rerender(); });
+                warn.appendChild(fix);
+                body.appendChild(warn);
+            }
+
+            // Quick steps
+            const steps = document.createElement('div');
+            steps.className = 'weight-adjust-row';
+            [-2.5, -1, 1, 2.5].forEach(d => {
+                const b = document.createElement('button');
+                b.className = 'btn-adjust';
+                b.textContent = `${d > 0 ? '+' : '-'} ${Math.abs(d)}`;
+                b.addEventListener('click', () => { playClickFeedback(); setWeight(weight + d); sheet.rerender(); });
+                steps.appendChild(b);
+            });
+            body.appendChild(steps);
+
+            // Tap a plate to add a pair (one each side)
+            const label = document.createElement('div');
+            label.className = 'lib-section-title';
+            label.style.marginTop = '6px';
+            label.textContent = 'TAP A PLATE TO ADD A PAIR';
+            body.appendChild(label);
+            const grid = document.createElement('div');
+            grid.className = 'pc-plate-grid';
+            const shown = PLATES.filter(p => p.kg !== 0.75 && p.kg !== 0.25);
+            shown.forEach(p => {
+                const b = document.createElement('button');
+                b.className = 'pc-plate-btn';
+                const sw = document.createElement('span');
+                sw.className = `pc-swatch pc-${p.size}`;
+                sw.style.background = p.color;
+                if (p.color === '#f4f4f4') sw.classList.add('pc-light');
+                const t = document.createElement('span');
+                t.textContent = `${fmt(p.kg)}`;
+                b.append(sw, t);
+                b.setAttribute('aria-label', `Add a pair of ${p.kg} kg ${p.label} plates`);
+                b.addEventListener('click', () => { playClickFeedback(); setWeight(Math.max(weight, BAR_WEIGHT) + p.kg * 2); sheet.rerender(); });
+                grid.appendChild(b);
+            });
+            body.appendChild(grid);
+
+            const row = document.createElement('div');
+            row.className = 'pc-actions';
+            const clear = document.createElement('button');
+            clear.className = 'btn btn-secondary';
+            clear.textContent = `EMPTY BAR (${BAR_WEIGHT} KG)`;
+            clear.addEventListener('click', () => { playClickFeedback(); setWeight(BAR_WEIGHT); sheet.rerender(); });
+            const done = document.createElement('button');
+            done.className = 'btn btn-primary';
+            done.textContent = 'DONE';
+            done.addEventListener('click', () => sheet.close());
+            row.append(clear, done);
+            body.appendChild(row);
+        });
     }
 
     openDirectWeightModal() {

@@ -7,7 +7,7 @@ import { store, getIncrement, getEquipment, getEquipmentLabel, EQUIPMENT_TYPES, 
 import { db } from './db.js';
 import { playClickFeedback } from './audio.js';
 import { createMediaElement, saveLocalMedia, guessMediaType, isLocalMedia } from './media.js';
-import { searchExerciseDb, rankMatches, findBestMatch, exerciseDbRef, isExerciseDbMedia } from './exercisedb.js';
+import { searchWithAliases, aliasQueries, rankMatches, findBestMatch, exerciseDbRef, isExerciseDbMedia } from './exercisedb.js';
 
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 
@@ -327,9 +327,11 @@ export class LibraryUI {
             status = 'Searching…';
             sheet.rerender();
             try {
-                const found = await searchExerciseDb(query);
+                const found = await searchWithAliases(query);
                 if (mine !== seq) return;
-                results = rankMatches(query, equipment, found).slice(0, 30);
+                const preferred = new Set(aliasQueries(query));
+                const ranked = rankMatches(query, equipment, found);
+                results = [...ranked.filter(i => preferred.has(i.name.toLowerCase())), ...ranked.filter(i => !preferred.has(i.name.toLowerCase()))].slice(0, 60);
                 status = results.length ? '' : 'No matches. Try fewer words, e.g. "curl".';
             } catch (e) {
                 if (mine !== seq) return;
@@ -349,6 +351,7 @@ export class LibraryUI {
             body.appendChild(h('div', { class: 'lib-url-row' }, input,
                 h('button', { class: 'btn btn-secondary lib-url-btn', text: 'SEARCH', onclick: () => { playClickFeedback(); run(s); } })));
             if (status) body.appendChild(h('p', { class: 'lib-hint', text: status }));
+            body.appendChild(h('p', { class: 'lib-hint', text: 'Tip: ExerciseDB calls the back squat "barbell full squat" and the overhead press "barbell standing military press".' }));
             const grid = h('div', { class: 'edb-grid' });
             results.forEach(item => {
                 const img = h('img', { class: 'edb-gif', alt: item.name, loading: 'lazy', decoding: 'async' });

@@ -319,9 +319,10 @@ export class LibraryUI {
                 increment: getIncrement(existing),
                 notes: existing.notes || '',
                 mediaUrl: existing.mediaUrl || '',
-                mediaType: existing.mediaType || ''
+                mediaType: existing.mediaType || '',
+                startFrom: store.getStartMode(existing)
             }
-            : { name: preset.name || '', defaultSets: 3, defaultReps: 10, currentWeight: 0, increment: 2.5, notes: '', mediaUrl: '', mediaType: '' };
+            : { name: preset.name || '', defaultSets: 3, defaultReps: 10, currentWeight: 0, increment: 2.5, notes: '', mediaUrl: '', mediaType: '', startFrom: 'last' };
         let mediaNote = existing && isLocalMedia(existing.mediaUrl) ? 'Saved on this device only.' : '';
         let uploading = false;
 
@@ -349,6 +350,18 @@ export class LibraryUI {
                 field('Add per session (kg)', numInput('increment', '0.5', '0'))
             ));
             body.appendChild(h('p', { class: 'lib-hint', style: 'margin-top: -8px; margin-bottom: 14px;', text: 'Use 0 kg weight for bodyweight work, and 0 kg increase to keep the weight fixed.' }));
+
+            const modeBtn = (value, label, sub) => h('button', {
+                class: `lib-mode-btn ${draft.startFrom === value ? 'active' : ''}`,
+                onclick: () => { playClickFeedback(); draft.startFrom = value; s.rerender(); }
+            }, h('span', { class: 'lib-mode-label', text: label }), h('span', { class: 'lib-mode-sub', text: sub }));
+            body.appendChild(h('div', { class: 'form-group' },
+                h('label', { class: 'form-label', text: 'Each session starts from' }),
+                h('div', { class: 'lib-mode-row' },
+                    modeBtn('last', 'Last session', 'Same weights and sets you did last time'),
+                    modeBtn('progression', 'Auto increase', 'Adds the increase above after a session where every rep was hit')
+                )
+            ));
 
             const notes = h('textarea', { class: 'form-input lib-notes', rows: '3', placeholder: 'Form cues, e.g. "chest up, push knees out"', style: selectable });
             notes.value = draft.notes;
@@ -499,7 +512,23 @@ export class LibraryUI {
     // ---------------------------------------------------------------------
 
     openTextSize() {
-        this.openSheet('TEXT SIZE', (body, s) => {
+        this.openSheet('DISPLAY', (body, s) => {
+            const theme = store.getSettings().theme === 'dark' ? 'dark' : 'light';
+            const themeBtn = (value, label) => h('button', {
+                class: `lib-mode-btn ${theme === value ? 'active' : ''}`,
+                onclick: () => {
+                    playClickFeedback();
+                    store.setTheme(value);
+                    this.app.applyAccessibilitySettings();
+                    s.rerender();
+                }
+            }, h('span', { class: 'lib-mode-label', text: label }));
+            body.appendChild(h('div', { class: 'lib-section-title', text: 'THEME' }));
+            body.appendChild(h('div', { class: 'lib-mode-row', style: 'margin-bottom: 16px;' },
+                themeBtn('light', '☀️ Light'),
+                themeBtn('dark', '🌙 Dark')
+            ));
+            body.appendChild(h('div', { class: 'lib-section-title', text: 'TEXT SIZE' }));
             const scale = store.getSettings().textScale || 1;
             const pct = Math.round(scale * 100);
             const set = (val) => {

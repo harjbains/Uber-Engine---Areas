@@ -160,6 +160,11 @@ class App {
         document.documentElement.style.setProperty('--ts', String(scale));
         document.documentElement.classList.toggle('text-scaled-up', scale > 1.05);
         document.documentElement.classList.toggle('text-scaled-big', scale >= 1.45);
+        const theme = settings.theme === 'dark' ? 'dark' : 'light';
+        document.documentElement.setAttribute('data-theme', theme);
+        const metaTheme = document.querySelector('meta[name="theme-color"]');
+        if (metaTheme) metaTheme.setAttribute('content', theme === 'dark' ? '#000000' : '#f4f6fa');
+        document.querySelectorAll('.theme-label').forEach(el => { el.textContent = theme === 'dark' ? 'DARK' : 'LIGHT'; });
         const pctLabel = `${Math.round(scale * 100)}%`;
         document.querySelectorAll('.text-size-label').forEach(el => { el.textContent = pctLabel; });
     }
@@ -234,6 +239,11 @@ class App {
             const currentEx = active.exercises[active.currentExerciseIndex];
             if (currentEx) this.library.openExerciseEditor(currentEx.exerciseId);
         });
+
+        document.getElementById('btn-add-warmup-set').addEventListener('click', () => this.addSet(true));
+        document.getElementById('btn-add-working-set').addEventListener('click', () => this.addSet(false));
+        document.getElementById('btn-remove-set').addEventListener('click', () => this.removeSelectedSet());
+        document.getElementById('btn-toggle-set-warmup').addEventListener('click', () => this.toggleSelectedSetWarmup());
 
         document.getElementById('btn-add-exercise-to-workout').addEventListener('click', () => {
             playClickFeedback();
@@ -581,17 +591,30 @@ class App {
         // Dynamic Exercise Card Color Theme
         const cardEl = document.getElementById('active-exercise-card');
         if (cardEl) {
-            cardEl.className = `exercise-focus-card card-theme-${currentEx.exerciseId}`;
+            cardEl.className = 'exercise-focus-card';
         }
 
         // Exercise Name & Set Indicator
         document.getElementById('active-ex-name').textContent = currentEx.name;
         this.renderExerciseDemo(currentEx);
-        document.getElementById('active-set-badge').textContent = 
-            `SET ${active.currentSetIndex + 1} OF ${currentEx.sets.length}`;
+        const workingCount = currentEx.sets.filter(s => !s.isWarmup).length;
+        const doneCount = currentEx.sets.filter(s => s.completed).length;
+        document.getElementById('active-set-badge').textContent =
+            `${doneCount} OF ${currentEx.sets.length} SETS DONE`;
+        this.renderExerciseStrip(active);
+
+        // Selected set editor title & actions
+        const setLabel = currentSet.isWarmup ? `WARM-UP ${currentSet.setNumber}` : `SET ${currentSet.setNumber} OF ${workingCount}`;
+        document.getElementById('active-set-editor-title').textContent = currentSet.completed ? `${setLabel} • LOGGED` : setLabel;
+        const toggleWarmBtn = document.getElementById('btn-toggle-set-warmup');
+        toggleWarmBtn.textContent = currentSet.isWarmup ? 'MAKE WORKING SET' : 'MAKE WARM-UP';
+        toggleWarmBtn.style.display = (!currentSet.isWarmup && workingCount <= 1) ? 'none' : '';
+        document.getElementById('btn-remove-set').style.display = currentEx.sets.length > 1 ? '' : 'none';
+        const editorEl = document.querySelector('.set-editor');
+        if (editorEl) editorEl.classList.toggle('is-warmup', Boolean(currentSet.isWarmup));
 
         // Giant Weight Display
-        const weight = currentSet.weight || currentEx.weight;
+        const weight = (currentSet.weight !== undefined && currentSet.weight !== null) ? Number(currentSet.weight) : Number(currentEx.weight);
         document.getElementById('active-weight-num').textContent = Number(weight).toFixed(weight % 1 === 0 ? 0 : 1);
 
         // Starting Strength Suggested Weight Banner (Mark Rippetoe NLP)
@@ -607,35 +630,42 @@ class App {
         const btnApplySuggested = document.getElementById('btn-apply-suggested');
         const suggestedBannerEl = document.getElementById('active-suggested-banner');
 
-        if (suggestedLabelEl) {
+        const startsFromLast = currentEx.startMode === 'last' && store.getLastExercisePerformance(currentEx.exerciseId);
+        if (startsFromLast) {
+            suggestedLabelEl.textContent = '↺ STARTING FROM LAST SESSION';
+            suggestedReasonEl.textContent = currentEx.suggestionReason || '';
+            suggestedBannerEl.className = 'suggested-weight-banner status-last';
+            btnApplySuggested.style.display = 'none';
+        } else if (suggestedLabelEl) {
             const badgePrefix = suggestionStatus === 'deload' || suggestionStatus === 'layoff'
                 ? '⚠️ SS SUGGESTED'
                 : suggestionStatus === 'repeat'
                     ? '🔁 SS SUGGESTED'
                     : '💡 SS SUGGESTED';
-            suggestedLabelEl.textContent = `${badgePrefix}: ${suggestedW} KG`;
+            const isCustomEx = Boolean((store.getExercise(currentEx.exerciseId) || {}).custom);
+            suggestedLabelEl.textContent = `${isCustomEx ? badgePrefix.replace('SS ', '') : badgePrefix}: ${suggestedW} KG`;
         }
-        if (suggestedReasonEl) {
+        if (!startsFromLast && suggestedReasonEl) {
             suggestedReasonEl.textContent = suggestionReason || (liveSuggestion ? liveSuggestion.rippetoeTip : '');
         }
-        if (suggestedBannerEl) {
+        if (!startsFromLast && suggestedBannerEl) {
             suggestedBannerEl.className = `suggested-weight-banner status-${suggestionStatus}`;
         }
-        if (btnApplySuggested) {
-            const differs = Math.abs(Number(weight) - suggestedW) > 0.01;
+        if (!startsFromLast && btnApplySuggested) {
+            const differs = !currentSet.isWarmup && Math.abs(Number(weight) - suggestedW) > 0.01;
             btnApplySuggested.style.display = differs ? 'inline-flex' : 'none';
             btnApplySuggested.textContent = `USE ${suggestedW} KG`;
         }
 
         // Target Reps & Stepper Value
-        document.getElementById('active-target-reps-text').textContent = 
-            `Prescribed: ${currentSet.targetReps} reps`;
+        document.getElementById('active-target-reps-text').textContent =
+            `Target: ${currentSet.targetReps} reps`;
         document.getElementById('active-rep-val').textContent = currentSet.actualReps || currentSet.targetReps;
 
         // Complete Set Button text (clean & single-line)
         const btnComplete = document.getElementById('btn-complete-set');
         if (btnComplete) {
-            btnComplete.innerHTML = `✓ COMPLETE SET`;
+            btnComplete.textContent = this.getLogButtonLabel(currentSet);
         }
 
         // Render Sets Matrix
@@ -645,9 +675,9 @@ class App {
         const lastPerf = store.getLastExercisePerformance(currentEx.exerciseId);
         const prevBox = document.getElementById('active-prev-performance');
         if (lastPerf) {
-            const repsStr = lastPerf.sets.map(s => s.actualReps).join(' - ');
+            const repsStr = lastPerf.sets.map(s => `${s.isWarmup ? 'W ' : ''}${s.weight}×${s.actualReps}`).join(', ');
             const dateStr = new Date(lastPerf.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-            prevBox.innerHTML = `<strong>${lastPerf.weight} KG</strong> &bull; Reps: [${repsStr}] &bull; <span class="${lastPerf.completedSuccessfully ? 'text-green' : 'text-amber'}">${lastPerf.completedSuccessfully ? 'Success' : 'Missed reps'}</span> (${dateStr})`;
+            prevBox.innerHTML = `${escapeHtml(repsStr)} &bull; <span class="${lastPerf.completedSuccessfully ? 'text-green' : 'text-amber'}">${lastPerf.completedSuccessfully ? 'Success' : 'Missed reps'}</span> (${dateStr})`;
         } else {
             prevBox.textContent = 'First recorded session for this exercise';
         }
@@ -728,33 +758,139 @@ class App {
         this.showToast(`Added ${ex.name}`);
     }
 
+    getLogButtonLabel(set) {
+        if (!set) return '✓ LOG SET';
+        if (set.completed) return '✓ UPDATE THIS SET';
+        return set.isWarmup ? `✓ LOG WARM-UP ${set.setNumber}` : `✓ LOG SET ${set.setNumber}`;
+    }
+
+    // Set table: one row per set with last session's numbers alongside
     renderSetsMatrix(currentEx, activeSetIndex) {
-        const matrixContainer = document.getElementById('active-sets-matrix');
-        matrixContainer.innerHTML = '';
+        const body = document.getElementById('active-sets-matrix');
+        body.innerHTML = '';
+        const fmt = (n) => {
+            const v = Number(n) || 0;
+            return v % 1 === 0 ? String(v) : v.toFixed(1);
+        };
 
         currentEx.sets.forEach((set, idx) => {
-            const chip = document.createElement('div');
-            let statusClass = '';
-            if (set.completed) {
-                statusClass = 'completed';
-            } else if (idx === activeSetIndex) {
-                statusClass = 'active';
-            }
-            chip.className = `matrix-set-chip ${statusClass}`;
-            chip.innerHTML = `
-                <div class="matrix-set-num">SET ${idx + 1}</div>
-                <div class="matrix-set-val">${set.completed ? '✓ ' + set.actualReps : set.targetReps}</div>
-            `;
-            // Clicking a set chip allows switching directly to inspect or edit that set
-            chip.addEventListener('click', () => {
+            const prev = store.getPreviousSet(currentEx.exerciseId, set, currentEx.sets);
+            const row = document.createElement('button');
+            row.type = 'button';
+            row.className = 'set-row'
+                + (set.isWarmup ? ' warmup' : '')
+                + (set.completed ? ' done' : '')
+                + (idx === activeSetIndex ? ' selected' : '');
+            row.setAttribute('role', 'row');
+            row.setAttribute('aria-label', `${set.isWarmup ? 'Warm-up' : 'Set'} ${set.setNumber}${set.completed ? ', logged' : ''}`);
+
+            const cell = (cls, text) => {
+                const el = document.createElement('span');
+                el.className = cls;
+                el.setAttribute('role', 'cell');
+                el.textContent = text;
+                return el;
+            };
+            const shownReps = set.completed ? set.actualReps : set.targetReps;
+            row.append(
+                cell('set-col-num', set.isWarmup ? `W${set.setNumber}` : String(set.setNumber)),
+                cell('set-col-prev', prev ? `${fmt(prev.weight)} × ${prev.actualReps}` : '–'),
+                cell('set-col-kg', fmt(set.weight)),
+                cell('set-col-reps', String(shownReps)),
+                cell('set-col-check', set.completed ? '✓' : '')
+            );
+            row.addEventListener('click', () => {
                 const active = store.getActiveWorkout();
                 active.currentSetIndex = idx;
                 store.saveActiveWorkout();
                 playClickFeedback();
                 this.renderWorkoutView();
             });
-            matrixContainer.appendChild(chip);
+            body.appendChild(row);
         });
+    }
+
+    // Every exercise of the workout as a chip with its progress; tap to jump
+    renderExerciseStrip(active) {
+        const strip = document.getElementById('workout-ex-strip');
+        if (!strip) return;
+        strip.innerHTML = '';
+        let activeChip = null;
+        active.exercises.forEach((ex, idx) => {
+            const done = ex.sets.filter(s => s.completed).length;
+            const total = ex.sets.length;
+            const chip = document.createElement('button');
+            chip.type = 'button';
+            chip.className = 'wk-chip'
+                + (idx === active.currentExerciseIndex ? ' current' : '')
+                + (done === total && total > 0 ? ' complete' : '');
+            const name = document.createElement('span');
+            name.className = 'wk-chip-name';
+            name.textContent = ex.name;
+            const count = document.createElement('span');
+            count.className = 'wk-chip-count';
+            count.textContent = done === total && total > 0 ? '✓ done' : `${done}/${total}`;
+            chip.append(name, count);
+            chip.addEventListener('click', () => {
+                playClickFeedback();
+                this.jumpToExercise(idx);
+            });
+            strip.appendChild(chip);
+            if (idx === active.currentExerciseIndex) activeChip = chip;
+        });
+        if (activeChip && typeof activeChip.scrollIntoView === 'function') {
+            try { activeChip.scrollIntoView({ inline: 'center', block: 'nearest' }); } catch (_) {}
+        }
+    }
+
+    jumpToExercise(idx) {
+        const active = store.getActiveWorkout();
+        if (!active || !active.exercises[idx]) return;
+        active.currentExerciseIndex = idx;
+        const firstOpen = active.exercises[idx].sets.findIndex(s => !s.completed);
+        active.currentSetIndex = firstOpen >= 0 ? firstOpen : 0;
+        store.saveActiveWorkout();
+        this.renderWorkoutView();
+    }
+
+    addSet(isWarmup) {
+        playClickFeedback();
+        const set = store.addSetToCurrentExercise(isWarmup);
+        if (set) {
+            this.renderWorkoutView();
+            this.showToast(isWarmup ? `Added warm-up ${set.setNumber}` : `Added set ${set.setNumber}`);
+        }
+    }
+
+    removeSelectedSet() {
+        const active = store.getActiveWorkout();
+        if (!active) return;
+        const ex = active.exercises[active.currentExerciseIndex];
+        const set = ex && ex.sets[active.currentSetIndex];
+        if (!set) return;
+        const label = set.isWarmup ? `warm-up ${set.setNumber}` : `set ${set.setNumber}`;
+        if (set.completed && !confirm(`Remove ${label}? It has already been logged.`)) return;
+        try {
+            store.removeSetFromCurrentExercise(active.currentSetIndex);
+        } catch (err) {
+            this.showToast(err.message);
+            return;
+        }
+        this.renderWorkoutView();
+        this.showToast(`Removed ${label}`);
+    }
+
+    toggleSelectedSetWarmup() {
+        playClickFeedback();
+        const active = store.getActiveWorkout();
+        if (!active) return;
+        try {
+            store.toggleWarmupForSet(active.currentSetIndex);
+        } catch (err) {
+            this.showToast(err.message);
+            return;
+        }
+        this.renderWorkoutView();
     }
 
     adjustWeight(delta) {
@@ -764,7 +900,7 @@ class App {
 
         const currentEx = active.exercises[active.currentExerciseIndex];
         const currentSet = currentEx.sets[active.currentSetIndex];
-        const currentWeight = Number(currentSet.weight || currentEx.weight);
+        const currentWeight = Number(currentSet && currentSet.weight !== undefined ? currentSet.weight : currentEx.weight);
         const newWeight = Math.max(0, currentWeight + delta);
 
         store.updateExerciseWeight(newWeight);
@@ -776,7 +912,7 @@ class App {
         if (!active) return;
         const currentEx = active.exercises[active.currentExerciseIndex];
         const currentSet = currentEx.sets[active.currentSetIndex];
-        const weight = currentSet.weight || currentEx.weight;
+        const weight = currentSet && currentSet.weight !== undefined ? currentSet.weight : currentEx.weight;
 
         document.getElementById('input-direct-weight').value = weight;
         this.openModal('modal-edit-weight');
@@ -837,14 +973,17 @@ class App {
             const result = store.recordCurrentSet(repVal, weightVal);
             if (!result) return;
 
-            // Visual feedback flash on button
+            // Show the logged row straight away, then flash the button
+            this.renderWorkoutView();
             const btnComplete = document.getElementById('btn-complete-set');
             if (btnComplete) {
                 btnComplete.classList.add('just-saved');
-                btnComplete.innerHTML = `✓ SAVED!`;
+                btnComplete.textContent = '✓ SAVED!';
                 setTimeout(() => {
                     btnComplete.classList.remove('just-saved');
-                    btnComplete.innerHTML = `✓ COMPLETE SET`;
+                    const a = store.getActiveWorkout();
+                    const ex = a && a.exercises[a.currentExerciseIndex];
+                    btnComplete.textContent = this.getLogButtonLabel(ex && ex.sets[a.currentSetIndex]);
                 }, 500);
             }
 
@@ -870,21 +1009,22 @@ class App {
         if (!active) return;
 
         const currentEx = active.exercises[active.currentExerciseIndex];
-        const nextSetNum = active.currentSetIndex + 1;
-        const totalSets = currentEx.sets.length;
-        const weight = currentEx.weight;
+        const nextSet = currentEx.sets[active.currentSetIndex] || currentEx.sets[0];
+        const workingCount = currentEx.sets.filter(s => !s.isWarmup).length;
+        const nextLabel = nextSet.isWarmup ? `Warm-up ${nextSet.setNumber}` : `Set ${nextSet.setNumber} of ${workingCount}`;
 
         // Preview next set
         const previewEl = document.getElementById('modal-timer-next-preview');
         if (previewEl) {
-            previewEl.textContent = `Next: ${currentEx.name.toUpperCase()} • Set ${nextSetNum} of ${totalSets} (${weight} KG)`;
+            previewEl.textContent = `Next: ${currentEx.name.toUpperCase()} • ${nextLabel} (${nextSet.weight} KG × ${nextSet.targetReps})`;
         }
 
         // Open Rest Timer Modal
         this.openModal('modal-rest-timer');
 
-        // Start countdown
-        this.startRestTimer();
+        // Start countdown (warm-ups only need a short breather)
+        const restSeconds = store.getSettings().restTimerSeconds || 180;
+        this.startRestTimer(result && result.completedWarmup ? Math.min(60, restSeconds) : restSeconds);
     }
 
     navigateExercise(direction) {
@@ -893,10 +1033,7 @@ class App {
 
         const newIndex = active.currentExerciseIndex + direction;
         if (newIndex >= 0 && newIndex < active.exercises.length) {
-            active.currentExerciseIndex = newIndex;
-            active.currentSetIndex = 0;
-            store.saveActiveWorkout();
-            this.renderWorkoutView();
+            this.jumpToExercise(newIndex);
         }
     }
 
@@ -1000,10 +1137,10 @@ class App {
     // REST TIMER LOGIC & AUTOMATIC ADVANCE MODAL
     // =========================================================================
 
-    startRestTimer() {
+    startRestTimer(seconds) {
         this.stopRestTimer();
         const settings = store.getSettings();
-        this.timerRemaining = settings.restTimerSeconds || 180;
+        this.timerRemaining = seconds || settings.restTimerSeconds || 180;
         this.timerRunning = true;
         this.updateTimerDisplay();
 
@@ -1070,11 +1207,9 @@ class App {
         if (!active) return;
         const currentEx = active.exercises[active.currentExerciseIndex];
         if (!currentEx) return;
-        const nextSetNum = active.currentSetIndex + 1;
         const currentSet = currentEx.sets[active.currentSetIndex] || currentEx.sets[0];
-        const weight = currentSet ? (currentSet.weight || currentEx.weight) : currentEx.weight;
-
-        this.showToast(`Ready: ${currentEx.name.toUpperCase()} • Set ${nextSetNum}/${currentEx.sets.length} (${weight} KG)`);
+        const label = currentSet.isWarmup ? `Warm-up ${currentSet.setNumber}` : `Set ${currentSet.setNumber}`;
+        this.showToast(`Ready: ${currentEx.name.toUpperCase()} • ${label} (${currentSet.weight} KG)`);
     }
 
     stopRestTimer() {
@@ -1126,7 +1261,15 @@ class App {
             card.style.borderRadius = '8px';
             card.style.marginBottom = '8px';
 
-            if (success) {
+            if (store.getStartMode(exDef) === 'last') {
+                const done = workingSets.filter(st => st.completed).map(st => `${st.weight}×${st.actualReps}`).join(', ');
+                card.innerHTML = `
+                    <div style="font-weight: 800; color: var(--text-white);">${escapeHtml(ex.name)}</div>
+                    <div style="font-size: calc(14px * var(--ts, 1)); font-weight: 700; color: var(--accent-blue);">
+                        ↺ Next time starts from today: ${escapeHtml(done || 'no sets logged')}
+                    </div>
+                `;
+            } else if (success) {
                 const nextW = Number(((Number(ex.weight) || exDef.currentWeight) + inc).toFixed(2));
                 const nextText = inc > 0 ? `Suggested next weight: ${nextW} KG (+${inc} KG)` : `Next time: ${nextW} KG`;
                 card.innerHTML = `
@@ -2290,7 +2433,7 @@ class App {
 
             let exercisesSummaryHtml = '';
             session.exercises.forEach(ex => {
-                const repsStr = ex.sets.map(s => s.actualReps).join(' - ');
+                const repsStr = ex.sets.filter(s => !s.isWarmup).map(s => s.actualReps).join(' - ');
                 exercisesSummaryHtml += `
                     <div class="history-ex-row">
                         <span style="color: var(--text-white);">${escapeHtml(ex.name)}</span>
@@ -2346,8 +2489,8 @@ class App {
             ex.sets.forEach((set, sIdx) => {
                 setsRowsHtml += `
                     <div style="display: flex; justify-content: space-between; font-size: calc(14px * var(--ts, 1)); margin-top: 4px;">
-                        <span style="color: var(--text-muted);">Set ${sIdx + 1}</span>
-                        <span style="font-weight: 800; color: ${set.actualReps >= set.targetReps ? 'var(--accent-green)' : 'var(--accent-amber)'};">
+                        <span style="color: var(--text-muted);">${set.isWarmup ? `Warm-up ${set.setNumber || ''}` : `Set ${set.setNumber || sIdx + 1}`}</span>
+                        <span style="font-weight: 800; color: ${set.isWarmup ? 'var(--text-muted)' : (set.actualReps >= set.targetReps ? 'var(--accent-green)' : 'var(--accent-amber)')};">
                             ${set.weight} KG × ${set.actualReps} reps
                         </span>
                     </div>

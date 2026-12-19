@@ -28,7 +28,7 @@
                 <h1 class="app-title">STARTING STRENGTH</h1>
             </div>
             <div class="header-actions">
-                <button id="btn-open-text-size" class="btn-header-action btn-text-size" data-open-text-size aria-label="Text size">
+                <button id="btn-open-text-size" class="btn-header-action btn-text-size" data-open-text-size aria-label="Theme and text size">
                     <span class="text-size-icon">A<small>A</small></span>
                 </button>
                 <button id="btn-open-settings" class="btn-header-action" aria-label="Settings">
@@ -125,67 +125,87 @@
                     </button>
                 </div>
 
+                <!-- Exercise overview: every exercise in this workout, tap to jump -->
+                <div id="workout-ex-strip" class="wk-strip" aria-label="Exercises in this workout"></div>
+
                 <!-- Exercise Focus Card (Single Exercise at a time) -->
                 <div id="active-exercise-card" class="exercise-focus-card">
-                    <h2 id="active-ex-name" class="exercise-title">SQUAT</h2>
-                    <div id="active-set-badge" class="set-indicator-badge">SET 1 OF 3</div>
-                    <button id="btn-toggle-demo" class="btn-demo-toggle" style="display: none;">HIDE DEMO</button>
+                    <div class="wk-ex-head">
+                        <h2 id="active-ex-name" class="exercise-title">SQUAT</h2>
+                        <div id="active-set-badge" class="set-indicator-badge">SET 1 OF 3</div>
+                        <button id="btn-toggle-demo" class="btn-demo-toggle" style="display: none;">HIDE DEMO</button>
+                    </div>
 
                     <!-- Exercise demo GIF / video + form notes -->
                     <div id="active-ex-demo" class="active-demo-wrap" style="display: none;"></div>
 
-                    <!-- Sets Matrix Chips -->
-                    <div id="active-sets-matrix" class="sets-matrix-container">
-                        <!-- Chips for Set 1, Set 2, Set 3 -->
-                    </div>
-
-                    <!-- Starting Strength Suggested Weight Pill -->
+                    <!-- Suggested weight / where this session starts from -->
                     <div id="active-suggested-banner" class="suggested-weight-banner">
                         <div class="suggested-weight-top">
-                            <span id="active-suggested-label" class="suggested-weight-badge">💡 SS SUGGESTED: 40 KG</span>
+                            <span id="active-suggested-label" class="suggested-weight-badge">💡 SUGGESTED: 40 KG</span>
                             <button id="btn-apply-suggested" class="btn-apply-suggested" style="display: none;">USE SUGGESTED</button>
                         </div>
-                        <div id="active-suggested-reason" class="suggested-weight-reason">
-                            Starting Strength Novice Linear Progression
+                        <div id="active-suggested-reason" class="suggested-weight-reason"></div>
+                    </div>
+
+                    <!-- Set log table: Set | Previous | kg | Reps | done -->
+                    <div class="set-table" role="table" aria-label="Sets">
+                        <div class="set-table-head" role="row">
+                            <span role="columnheader">SET</span>
+                            <span role="columnheader">PREVIOUS</span>
+                            <span role="columnheader">KG</span>
+                            <span role="columnheader">REPS</span>
+                            <span role="columnheader" aria-label="Done">✓</span>
+                        </div>
+                        <div id="active-sets-matrix" class="set-table-body">
+                            <!-- One row per set -->
                         </div>
                     </div>
-
-                    <!-- Giant Numerical Weight Display -->
-                    <div class="giant-weight-container" id="container-weight-click" title="Tap to set custom weight">
-                        <span id="active-weight-num" class="giant-weight-display">100.0</span>
-                        <span class="giant-weight-unit">KG</span>
-                        <div class="tap-to-edit-hint">TAP NUMBER TO EDIT WEIGHT DIRECTLY</div>
+                    <div class="set-add-row">
+                        <button id="btn-add-warmup-set" class="btn-set-add">+ WARM-UP SET</button>
+                        <button id="btn-add-working-set" class="btn-set-add">+ ADD SET</button>
                     </div>
 
-                    <!-- Quick Weight Adjust Buttons -->
-                    <div class="weight-adjust-row">
-                        <button id="btn-weight-minus-25" class="btn-adjust">- 2.5 KG</button>
-                        <button id="btn-weight-minus-1" class="btn-adjust">- 1.0 KG</button>
-                        <button id="btn-weight-plus-1" class="btn-adjust">+ 1.0 KG</button>
-                        <button id="btn-weight-plus-25" class="btn-adjust">+ 2.5 KG</button>
-                    </div>
-
-                    <!-- Target & Actual Repetitions Stepper -->
-                    <div class="rep-control-container">
-                        <div class="rep-control-label">
-                            <div class="rep-control-title">COMPLETED REPS</div>
-                            <div id="active-target-reps-text" class="rep-control-target">Target: 5 reps</div>
+                    <!-- Selected set editor -->
+                    <div class="set-editor">
+                        <div class="set-editor-top">
+                            <span id="active-set-editor-title" class="set-editor-title">SET 1</span>
+                            <span class="set-editor-actions">
+                                <button id="btn-toggle-set-warmup" class="btn-set-mini">MAKE WARM-UP</button>
+                                <button id="btn-remove-set" class="btn-set-mini btn-set-mini-danger" aria-label="Remove this set">REMOVE</button>
+                            </span>
                         </div>
-                        <div class="rep-stepper">
-                            <button id="btn-rep-minus" class="btn-step" aria-label="Decrease reps">-</button>
-                            <span id="active-rep-val" class="rep-value-display">5</span>
-                            <button id="btn-rep-plus" class="btn-step" aria-label="Increase reps">+</button>
-                        </div>
-                    </div>
 
-                    <!-- Complete Set Button (Single line, compact) -->
-                    <button id="btn-complete-set" class="btn btn-complete-set">
-                        ✓ COMPLETE SET
-                    </button>
+                        <div class="giant-weight-container" id="container-weight-click" title="Tap to type a weight">
+                            <span id="active-weight-num" class="giant-weight-display">100.0</span>
+                            <span class="giant-weight-unit">KG</span>
+                            <div class="tap-to-edit-hint">TAP NUMBER TO TYPE A WEIGHT</div>
+                        </div>
+                        <div class="weight-adjust-row">
+                            <button id="btn-weight-minus-25" class="btn-adjust">- 2.5</button>
+                            <button id="btn-weight-minus-1" class="btn-adjust">- 1</button>
+                            <button id="btn-weight-plus-1" class="btn-adjust">+ 1</button>
+                            <button id="btn-weight-plus-25" class="btn-adjust">+ 2.5</button>
+                        </div>
+
+                        <div class="rep-control-container">
+                            <div class="rep-control-label">
+                                <div class="rep-control-title">REPS</div>
+                                <div id="active-target-reps-text" class="rep-control-target">Target: 5 reps</div>
+                            </div>
+                            <div class="rep-stepper">
+                                <button id="btn-rep-minus" class="btn-step" aria-label="Decrease reps">-</button>
+                                <span id="active-rep-val" class="rep-value-display">5</span>
+                                <button id="btn-rep-plus" class="btn-step" aria-label="Increase reps">+</button>
+                            </div>
+                        </div>
+
+                        <button id="btn-complete-set" class="btn btn-complete-set">✓ LOG SET</button>
+                    </div>
 
                     <!-- Previous Session Info -->
                     <div class="previous-session-box">
-                        <div class="prev-title">PREVIOUS SESSION PERFORMANCE</div>
+                        <div class="prev-title">LAST TIME</div>
                         <div id="active-prev-performance" class="prev-detail">
                             None recorded (First session)
                         </div>
@@ -598,9 +618,9 @@
 
                 <!-- Accessibility Option -->
                 <div class="form-group">
-                    <label class="form-label">Text Size</label>
+                    <label class="form-label">Display</label>
                     <button id="btn-settings-text-size" class="btn btn-secondary" data-open-text-size style="margin-bottom: 4px;">
-                        TEXT SIZE: <span class="text-size-label" style="margin-left: 6px;">100%</span>
+                        THEME: <span class="theme-label" style="margin: 0 10px 0 6px;">LIGHT</span> TEXT SIZE: <span class="text-size-label" style="margin-left: 6px;">100%</span>
                     </button>
                     <span class="text-muted" style="font-size: calc(13px * var(--ts, 1));">Also available from the Aa button at the top of every screen.</span>
                 </div>

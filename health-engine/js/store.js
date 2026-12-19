@@ -17,7 +17,7 @@ const STORAGE_KEYS = {
 };
 
 // Exercise fields that live only in the app config (not in ss_exercises columns)
-export const EXERCISE_META_FIELDS = ['custom', 'archived', 'mediaUrl', 'mediaType', 'notes', 'minWeight'];
+export const EXERCISE_META_FIELDS = ['custom', 'archived', 'mediaUrl', 'mediaType', 'notes', 'minWeight', 'startFrom'];
 
 export const TEXT_SCALE_MIN = 0.9;
 export const TEXT_SCALE_MAX = 2.0;
@@ -104,6 +104,7 @@ export const DEFAULT_SETTINGS = {
     bodyWeightUnit: 'kg',    // 'kg' | 'lbs' | 'st_lb'
     bodyMeasureUnit: 'cm',   // 'cm' | 'in'
     textScale: 1,            // 0.9 – 2.0, multiplies every font size
+    theme: 'light',          // 'light' | 'dark'
     showExerciseMedia: true  // show the exercise GIF/video during a workout
 };
 
@@ -272,6 +273,7 @@ class Store {
                     bodyMeasureUnit: this.settings.bodyMeasureUnit || DEFAULT_SETTINGS.bodyMeasureUnit,
                     // Text size & demo toggle sync through ss_app_config instead
                     textScale: this.settings.textScale || DEFAULT_SETTINGS.textScale,
+                    theme: this.settings.theme || DEFAULT_SETTINGS.theme,
                     showExerciseMedia: this.settings.showExerciseMedia !== false
                 };
                 if (JSON.stringify(mergedSettings) !== JSON.stringify(this.settings)) {
@@ -449,6 +451,7 @@ class Store {
             routines: this.routines,
             exerciseMeta,
             textScale: this.settings.textScale || 1,
+            theme: this.settings.theme === 'dark' ? 'dark' : 'light',
             showExerciseMedia: this.settings.showExerciseMedia !== false
         };
     }
@@ -469,6 +472,7 @@ class Store {
             this.saveExercises();
         }
         if (data.textScale) this.settings.textScale = this.clampTextScale(data.textScale);
+        if (data.theme === 'dark' || data.theme === 'light') this.settings.theme = data.theme;
         if (data.showExerciseMedia !== undefined) this.settings.showExerciseMedia = data.showExerciseMedia !== false;
         this.saveSettings();
     }
@@ -516,6 +520,12 @@ class Store {
         return this.settings.textScale;
     }
 
+    setTheme(theme) {
+        this.settings.theme = theme === 'dark' ? 'dark' : 'light';
+        this.saveSettings();
+        this._touchConfig();
+    }
+
     setShowExerciseMedia(show) {
         this.settings.showExerciseMedia = Boolean(show);
         this.saveSettings();
@@ -552,6 +562,7 @@ class Store {
             notes: fields.notes || '',
             mediaUrl: fields.mediaUrl || '',
             mediaType: fields.mediaType || '',
+            startFrom: fields.startFrom === 'progression' ? 'progression' : 'last',
             minWeight: Number(fields.minWeight) || 0
         };
         this.exercises[id] = ex;
@@ -574,7 +585,7 @@ class Store {
             next.currentWeight = Math.max(0, Number(fields.currentWeight));
         }
         if (fields.minWeight !== undefined && Number.isFinite(Number(fields.minWeight))) next.minWeight = Math.max(0, Number(fields.minWeight));
-        ['notes', 'mediaUrl', 'mediaType'].forEach(f => {
+        ['notes', 'mediaUrl', 'mediaType', 'startFrom'].forEach(f => {
             if (fields[f] !== undefined) next[f] = fields[f] || '';
         });
         this.exercises[id] = next;
@@ -919,34 +930,70 @@ class Store {
         return this.activeWorkout;
     }
 
-    // One exercise slot for the active workout, with the suggested weight applied
+    // How the next session's weights are chosen: 'progression' (Starting Strength, +increment
+    // after a full success) or 'last' (start exactly where you left off last time)
+    getStartMode(ex) {
+        if (ex && (ex.startFrom === 'last' || ex.startFrom === 'progression')) return ex.startFrom;
+        return ex && ex.custom ? 'last' : 'progression';
+    }
+
+    // One exercise slot for the active workout, prefilled from last time
     buildWorkoutExercise(exId, setsCount, repsCount) {
         const ex = this.exercises[exId] || DEFAULT_EXERCISES[exId];
         const suggestion = this.getSuggestedWeight(exId);
-        const targetWeight = suggestion ? suggestion.suggestedWeight : ex.currentWeight;
         const nSets = Math.max(1, parseInt(setsCount, 10) || ex.defaultSets || 3);
         const nReps = Math.max(1, parseInt(repsCount, 10) || ex.defaultReps || 5);
+        const last = this.getLastExercisePerformance(exId);
+        const lastWarm = last ? (last.sets || []).filter(st => st.isWarmup) : [];
+        const lastWork = last ? (last.sets || []).filter(st => !st.isWarmup) : [];
+        const mode = this.getStartMode(ex);
+
+        let targetWeight = suggestion ? suggestion.suggestedWeight : ex.currentWeight;
+        if (mode === 'last' && lastWork.length > 0) {
+            targetWeight = Number(lastWork[lastWork.length - 1].weight) || 0;
+        }
 
         const sets = [];
+        // Warm-ups you did last time come back automatically
+        lastWarm.forEach((st, i) => {
+            sets.push({
+                setNumber: i + 1,
+                targetReps: Number(st.targetReps) || Number(st.actualReps) || 5,
+                actualReps: Number(st.actualReps) || Number(st.targetReps) || 5,
+                weight: Math.min(Number(st.weight) || 0, targetWeight || Number(st.weight) || 0),
+                completed: false,
+                isWarmup: true
+            });
+        });
         for (let i = 0; i < nSets; i++) {
+            let weight = targetWeight;
+            if (mode === 'last' && lastWork.length > 0) {
+                const prev = lastWork[Math.min(i, lastWork.length - 1)];
+                weight = Number(prev.weight) || 0;
+            }
             sets.push({
                 setNumber: i + 1,
                 targetReps: nReps,
                 actualReps: nReps,
-                weight: targetWeight,
+                weight,
                 completed: false,
                 isWarmup: false
             });
         }
+
+        const reason = mode === 'last' && lastWork.length > 0
+            ? `Starting from last session: ${lastWork.map(st => `${st.weight}×${st.actualReps}`).join(', ')}`
+            : (suggestion ? suggestion.reason : '');
 
         return {
             exerciseId: exId,
             name: ex.name,
             weight: targetWeight,
             suggestedWeight: targetWeight,
+            startMode: mode,
             suggestionStatus: suggestion ? suggestion.status : 'first',
             suggestionBadge: suggestion ? suggestion.badgeText : 'SS WEIGHT',
-            suggestionReason: suggestion ? suggestion.reason : '',
+            suggestionReason: reason,
             rippetoeTip: suggestion ? suggestion.rippetoeTip : '',
             targetSets: nSets,
             targetReps: nReps,
@@ -982,7 +1029,7 @@ class Store {
         }
 
         const currentEx = this.activeWorkout.exercises[exIdx];
-        if (!currentEx) return null;
+        if (!currentEx || currentEx.sets.length === 0) return null;
 
         // Bounds safety check on set index
         if (setIdx >= currentEx.sets.length) {
@@ -998,25 +1045,39 @@ class Store {
             currentSet.completed = true;
         }
 
-        // Keep currentEx weight synced to working weight
-        currentEx.weight = Number(actualWeight);
+        // Working weight follows the working sets only (warm-ups never move it)
+        if (currentSet && !currentSet.isWarmup) {
+            currentEx.weight = Number(actualWeight);
+            // Carry the new weight to the working sets still to do
+            currentEx.sets.forEach(s => {
+                if (!s.completed && !s.isWarmup) s.weight = Number(actualWeight);
+            });
+        }
 
         // Check if all sets for this exercise are completed
+        const workingSets = currentEx.sets.filter(s => !s.isWarmup);
         const allCompleted = currentEx.sets.every(s => s.completed);
-        const allMetTarget = currentEx.sets.every(s => s.completed && s.actualReps >= s.targetReps);
+        const allMetTarget = workingSets.length > 0 && workingSets.every(s => s.completed && s.actualReps >= s.targetReps);
         currentEx.completedSuccessfully = allMetTarget;
 
         let movedToNextExercise = false;
         const completedSetNumber = setIdx + 1;
 
-        // Auto advance set index or exercise index
-        if (setIdx + 1 < currentEx.sets.length) {
-            this.activeWorkout.currentSetIndex = setIdx + 1;
+        // Advance to the next set still to do in this exercise, else the next unfinished exercise
+        const nextInThis = currentEx.sets.findIndex(s => !s.completed);
+        if (nextInThis >= 0) {
+            this.activeWorkout.currentSetIndex = nextInThis;
         } else {
-            // Exercise completed; if more exercises exist, move to next
-            if (exIdx + 1 < this.activeWorkout.exercises.length) {
-                this.activeWorkout.currentExerciseIndex = exIdx + 1;
-                this.activeWorkout.currentSetIndex = 0;
+            const exercises = this.activeWorkout.exercises;
+            let nextEx = -1;
+            for (let k = 1; k <= exercises.length; k++) {
+                const idx = (exIdx + k) % exercises.length;
+                if (idx !== exIdx && exercises[idx].sets.some(s => !s.completed)) { nextEx = idx; break; }
+            }
+            if (nextEx >= 0) {
+                this.activeWorkout.currentExerciseIndex = nextEx;
+                const firstOpen = exercises[nextEx].sets.findIndex(s => !s.completed);
+                this.activeWorkout.currentSetIndex = Math.max(0, firstOpen);
                 movedToNextExercise = true;
             }
         }
@@ -1026,28 +1087,118 @@ class Store {
             activeWorkout: this.activeWorkout,
             completedSetNumber: completedSetNumber,
             completedExerciseName: currentEx.name,
+            completedWarmup: Boolean(currentSet && currentSet.isWarmup),
             isExerciseDone: allCompleted,
             movedToNextExercise: movedToNextExercise,
             isWorkoutDone: this.isWorkoutComplete()
         };
     }
 
-    // Update weight for the current exercise across remaining sets
+    // Update weight for the selected set (and the working sets still to do)
     updateExerciseWeight(newWeight) {
         if (!this.activeWorkout) return;
         const exIdx = this.activeWorkout.currentExerciseIndex;
         const currentEx = this.activeWorkout.exercises[exIdx];
         if (!currentEx) return;
+        const w = Math.max(0, Number(newWeight));
+        const selected = currentEx.sets[this.activeWorkout.currentSetIndex];
 
-        currentEx.weight = Math.max(0, Number(newWeight));
-        currentEx.sets.forEach((s, idx) => {
-            // Update uncompleted sets with the new weight
-            if (!s.completed || idx === this.activeWorkout.currentSetIndex) {
-                s.weight = currentEx.weight;
-            }
-        });
+        if (selected && selected.isWarmup) {
+            selected.weight = w;
+        } else {
+            currentEx.weight = w;
+            currentEx.sets.forEach((s, idx) => {
+                if (s.isWarmup) return;
+                if (!s.completed || idx === this.activeWorkout.currentSetIndex) {
+                    s.weight = w;
+                }
+            });
+        }
 
         this.saveActiveWorkout();
+    }
+
+    // Renumber sets: warm-ups first (W1, W2…), then working sets 1, 2, 3…
+    _normalizeSets(ex) {
+        const warm = ex.sets.filter(s => s.isWarmup);
+        const work = ex.sets.filter(s => !s.isWarmup);
+        ex.sets = [...warm, ...work];
+        let w = 0;
+        let n = 0;
+        ex.sets.forEach(s => {
+            if (s.isWarmup) s.setNumber = ++w;
+            else s.setNumber = ++n;
+        });
+        ex.targetSets = work.length;
+    }
+
+    // Add a set to the current exercise mid-workout (working or warm-up)
+    addSetToCurrentExercise(isWarmup = false) {
+        const w = this.activeWorkout;
+        if (!w) return null;
+        const ex = w.exercises[w.currentExerciseIndex];
+        if (!ex) return null;
+        const working = ex.sets.filter(s => !s.isWarmup);
+        const lastWorking = working[working.length - 1];
+        const workingWeight = Number(ex.weight) || (lastWorking ? Number(lastWorking.weight) : 0);
+        let newSet;
+        if (isWarmup) {
+            const warm = ex.sets.filter(s => s.isWarmup);
+            // Each extra warm-up climbs toward the working weight: 40%, 60%, 80%…
+            const pct = Math.min(0.8, 0.4 + warm.length * 0.2);
+            const def = this.exercises[ex.exerciseId] || {};
+            const rounded = Math.round((workingWeight * pct) / 2.5) * 2.5;
+            // Never below the empty bar for barbell lifts, never above the working weight
+            const weight = Math.max(Math.min(getMinWeight(def), workingWeight), rounded);
+            const reps = warm.length === 0 ? 8 : 5;
+            newSet = { setNumber: 0, targetReps: reps, actualReps: reps, weight, completed: false, isWarmup: true };
+        } else {
+            const reps = lastWorking ? Number(lastWorking.targetReps) : (Number(ex.targetReps) || 5);
+            newSet = { setNumber: 0, targetReps: reps, actualReps: reps, weight: workingWeight, completed: false, isWarmup: false };
+        }
+        ex.sets.push(newSet);
+        this._normalizeSets(ex);
+        w.currentSetIndex = ex.sets.indexOf(newSet);
+        this.saveActiveWorkout();
+        return newSet;
+    }
+
+    removeSetFromCurrentExercise(setIdx) {
+        const w = this.activeWorkout;
+        if (!w) return;
+        const ex = w.exercises[w.currentExerciseIndex];
+        if (!ex || !ex.sets[setIdx]) return;
+        if (ex.sets.length <= 1) throw new Error('An exercise needs at least one set');
+        ex.sets.splice(setIdx, 1);
+        this._normalizeSets(ex);
+        const firstOpen = ex.sets.findIndex(s => !s.completed);
+        w.currentSetIndex = firstOpen >= 0 ? firstOpen : Math.min(setIdx, ex.sets.length - 1);
+        this.saveActiveWorkout();
+    }
+
+    toggleWarmupForSet(setIdx) {
+        const w = this.activeWorkout;
+        if (!w) return;
+        const ex = w.exercises[w.currentExerciseIndex];
+        const set = ex && ex.sets[setIdx];
+        if (!set) return;
+        if (!set.isWarmup && ex.sets.filter(s => !s.isWarmup).length <= 1) {
+            throw new Error('Keep at least one working set');
+        }
+        set.isWarmup = !set.isWarmup;
+        this._normalizeSets(ex);
+        w.currentSetIndex = ex.sets.indexOf(set);
+        this.saveActiveWorkout();
+    }
+
+    // The same set from the last session (warm-up N ↔ warm-up N, working N ↔ working N)
+    getPreviousSet(exerciseId, set, allSets) {
+        const last = this.getLastExercisePerformance(exerciseId);
+        if (!last || !Array.isArray(last.sets)) return null;
+        const sameKind = (list, warm) => list.filter(s => Boolean(s.isWarmup) === warm);
+        const pos = sameKind(allSets, Boolean(set.isWarmup)).indexOf(set);
+        const prevList = sameKind(last.sets, Boolean(set.isWarmup));
+        return prevList[pos] || null;
     }
 
     // Check if all sets in all exercises are completed

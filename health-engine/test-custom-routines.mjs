@@ -121,6 +121,44 @@ assert(store.getRoutines().length === 2 && store.getRoutines()[0].id === 'A', 'R
 store.importData(backup);
 assert(store.getRoutines()[0].id === 'B' && store.getRoutine(legs.id), 'Backup restore brings routines back');
 
+// --- v4.0 logger: warm-ups, extra sets, start from last session ---
+store.resetAllData(false);
+const row = store.createExercise({ name: 'Cable Row', defaultSets: 3, defaultReps: 10, currentWeight: 30, increment: 2.5 });
+assert(store.getStartMode(row) === 'last', 'Custom exercises start from last session by default');
+assert(store.getStartMode(store.getExercise('squat')) === 'progression', 'Barbell lifts keep auto progression');
+store.saveRoutine({ name: 'Pull', exercises: [{ exerciseId: row.id, sets: 3, reps: 10 }] });
+const pull = store.getRoutines().find(r => r.name === 'Pull');
+store.startWorkout(pull.id);
+let wk = store.getActiveWorkout();
+const warm = store.addSetToCurrentExercise(true);
+assert(warm.isWarmup && wk.exercises[0].sets[0] === warm, 'Warm-up set goes before the working sets');
+assert(warm.weight < 30, 'Warm-up weight is lighter than the working weight');
+store.addSetToCurrentExercise(false);
+assert(wk.exercises[0].sets.filter(s => !s.isWarmup).length === 4, 'Extra working set added mid-workout');
+// log everything: warm-up 12x8, working 30, 32.5, 32.5, 30
+const weights = [12, 30, 32.5, 32.5, 30];
+wk.currentSetIndex = 0;
+weights.forEach(wt => { const r = store.recordCurrentSet(wk.exercises[0].sets[wk.currentSetIndex].targetReps, wt); });
+assert(store.isWorkoutComplete(), 'All sets logged in order');
+assert(wk.exercises[0].weight === 30, 'Warm-ups never change the working weight');
+store.finishActiveWorkout();
+store.startWorkout(pull.id);
+wk = store.getActiveWorkout();
+const sets = wk.exercises[0].sets;
+assert(sets[0].isWarmup && sets[0].weight === 12, 'Last warm-up comes back automatically');
+assert(sets.filter(s => !s.isWarmup).map(s => s.weight).join(',') === '30,32.5,32.5', 'Working sets start from last session (per set)');
+const prev = store.getPreviousSet(row.id, sets[2], sets);
+assert(prev && prev.weight === 32.5, 'Previous column pairs set 2 with last set 2');
+store.toggleWarmupForSet(1);
+assert(sets.length === 4 && wk.exercises[0].sets.filter(s => s.isWarmup).length === 2, 'A working set can be re-marked as warm-up');
+store.removeSetFromCurrentExercise(0);
+assert(wk.exercises[0].sets.length === 3, 'A set can be removed');
+store.clearActiveWorkout();
+
+assert(store.getSettings().theme === 'light', 'Light theme is the default');
+store.setTheme('dark');
+assert(store.getConfigSnapshot().theme === 'dark', 'Theme syncs with the app config');
+
 if (failed) {
     console.error(`\n${failed} test(s) failed`);
     process.exit(1);

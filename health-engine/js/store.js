@@ -11,8 +11,34 @@ const STORAGE_KEYS = {
     EXERCISES: 'ss_exercises_v1',
     SETTINGS: 'ss_settings_v1',
     ACTIVE_WORKOUT: 'ss_active_workout_v1',
-    BODY_ENTRIES: 'ss_body_entries_v1'
+    BODY_ENTRIES: 'ss_body_entries_v1',
+    ROUTINES: 'ss_routines_v1',
+    CONFIG_UPDATED_AT: 'ss_config_updated_at_v1'
 };
+
+// Exercise fields that live only in the app config (not in ss_exercises columns)
+export const EXERCISE_META_FIELDS = ['custom', 'archived', 'mediaUrl', 'mediaType', 'notes', 'minWeight'];
+
+export const TEXT_SCALE_MIN = 0.9;
+export const TEXT_SCALE_MAX = 2.0;
+
+// Increment of 0 is valid (e.g. bodyweight work); only fall back when missing
+export function getIncrement(ex) {
+    const n = Number(ex && ex.increment);
+    return ex && ex.increment !== null && ex.increment !== undefined && ex.increment !== '' && Number.isFinite(n) ? n : 2.5;
+}
+
+// Lowest weight a deload / layoff can suggest (empty bar for the barbell lifts)
+export function getMinWeight(ex) {
+    if (ex && ex.minWeight !== null && ex.minWeight !== undefined && Number.isFinite(Number(ex.minWeight))) {
+        return Number(ex.minWeight);
+    }
+    return ex && ex.custom ? 0 : 20;
+}
+
+export function slugify(text) {
+    return String(text || '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 30) || 'item';
+}
 
 export const DEFAULT_EXERCISES = {
     squat: {
@@ -76,7 +102,9 @@ export const DEFAULT_SETTINGS = {
     vibrateEnabled: true,
     units: 'kg',
     bodyWeightUnit: 'kg',    // 'kg' | 'lbs' | 'st_lb'
-    bodyMeasureUnit: 'cm'    // 'cm' | 'in'
+    bodyMeasureUnit: 'cm',   // 'cm' | 'in'
+    textScale: 1,            // 0.9 – 2.0, multiplies every font size
+    showExerciseMedia: true  // show the exercise GIF/video during a workout
 };
 
 export const WORKOUT_TEMPLATES = {
@@ -91,6 +119,18 @@ export const WORKOUT_TEMPLATES = {
         exercises: ['squat', 'overhead_press', 'deadlift']
     }
 };
+
+function buildDefaultRoutines(exercises = DEFAULT_EXERCISES) {
+    return Object.values(WORKOUT_TEMPLATES).map(tpl => ({
+        id: tpl.id,
+        name: tpl.name,
+        archived: false,
+        exercises: tpl.exercises.map(exId => {
+            const ex = exercises[exId] || DEFAULT_EXERCISES[exId];
+            return { exerciseId: exId, sets: ex.defaultSets, reps: ex.defaultReps };
+        })
+    }));
+}
 
 class Store {
     constructor() {
@@ -178,8 +218,10 @@ class Store {
             const localOnlySessions = this.sessions.filter(s => !cloudMap.has(s.id));
 
             // Push any local sessions not yet in Supabase
+            this._needsRoutineSql = false;
             for (const localSess of localOnlySessions) {
-                await db.upsertSession(localSess);
+                const pushRes = await db.upsertSession(localSess);
+                if (pushRes && pushRes.status === 'setup_needed') this._needsRoutineSql = true;
             }
 
             // Combined session list
@@ -227,7 +269,10 @@ class Store {
                     ...res.settings,
                     // Preserve local body unit preferences (not stored in legacy ss_settings columns)
                     bodyWeightUnit: this.settings.bodyWeightUnit || DEFAULT_SETTINGS.bodyWeightUnit,
-                    bodyMeasureUnit: this.settings.bodyMeasureUnit || DEFAULT_SETTINGS.bodyMeasureUnit
+                    bodyMeasureUnit: this.settings.bodyMeasureUnit || DEFAULT_SETTINGS.bodyMeasureUnit,
+                    // Text size & demo toggle sync through ss_app_config instead
+                    textScale: this.settings.textScale || DEFAULT_SETTINGS.textScale,
+                    showExerciseMedia: this.settings.showExerciseMedia !== false
                 };
                 if (JSON.stringify(mergedSettings) !== JSON.stringify(this.settings)) {
                     this.settings = mergedSettings;
@@ -260,6 +305,15 @@ class Store {
                     this.saveBodyEntries();
                     dataChanged = true;
                 }
+            }
+
+            // 5. Routines, custom exercise details (GIFs, notes) and text size
+            const configRes = await this._syncConfig();
+            if (configRes.changed) dataChanged = true;
+
+            if (configRes.status === 'setup_needed' || this._needsRoutineSql) {
+                this.setSyncStatus('setup_needed', 'Run custom_routines_supabase.sql in Supabase to sync routines', dataChanged);
+                return { status: 'ok', dataChanged };
             }
 
             this.setSyncStatus('synced', 'Synced with Supabase', dataChanged);
@@ -331,6 +385,23 @@ class Store {
             this.activeWorkout = null;
         }
 
+        // Load routines (Workout A / B are the starting point; fully editable)
+        const storedRoutines = localStorage.getItem(STORAGE_KEYS.ROUTINES);
+        this.routines = null;
+        if (storedRoutines) {
+            try {
+                const parsed = JSON.parse(storedRoutines);
+                if (Array.isArray(parsed) && parsed.length > 0) this.routines = parsed;
+            } catch (e) {
+                this.routines = null;
+            }
+        }
+        if (!this.routines) {
+            this.routines = buildDefaultRoutines(this.exercises);
+            this.saveRoutines(false);
+        }
+        this.configUpdatedAt = localStorage.getItem(STORAGE_KEYS.CONFIG_UPDATED_AT) || null;
+
         // Load body measurements history
         const storedBody = localStorage.getItem(STORAGE_KEYS.BODY_ENTRIES);
         if (storedBody) {
@@ -353,6 +424,238 @@ class Store {
 
     saveExercises() {
         localStorage.setItem(STORAGE_KEYS.EXERCISES, JSON.stringify(this.exercises));
+    }
+
+    saveRoutines(touch = true) {
+        localStorage.setItem(STORAGE_KEYS.ROUTINES, JSON.stringify(this.routines));
+        if (touch) this._touchConfig();
+    }
+
+    // =========================================================================
+    // APP CONFIG (routines, exercise GIFs/notes, text size) – synced as one JSON row
+    // =========================================================================
+
+    getConfigSnapshot() {
+        const exerciseMeta = {};
+        Object.values(this.exercises).forEach(ex => {
+            const meta = {};
+            EXERCISE_META_FIELDS.forEach(f => {
+                if (ex[f] !== undefined) meta[f] = ex[f];
+            });
+            exerciseMeta[ex.id] = meta;
+        });
+        return {
+            version: 1,
+            routines: this.routines,
+            exerciseMeta,
+            textScale: this.settings.textScale || 1,
+            showExerciseMedia: this.settings.showExerciseMedia !== false
+        };
+    }
+
+    applyConfigSnapshot(data) {
+        if (!data || typeof data !== 'object') return;
+        if (Array.isArray(data.routines) && data.routines.length > 0) {
+            this.routines = data.routines;
+            localStorage.setItem(STORAGE_KEYS.ROUTINES, JSON.stringify(this.routines));
+        }
+        if (data.exerciseMeta && typeof data.exerciseMeta === 'object') {
+            Object.entries(data.exerciseMeta).forEach(([id, meta]) => {
+                if (!this.exercises[id]) return;
+                const next = { ...this.exercises[id] };
+                EXERCISE_META_FIELDS.forEach(f => { delete next[f]; });
+                this.exercises[id] = { ...next, ...meta };
+            });
+            this.saveExercises();
+        }
+        if (data.textScale) this.settings.textScale = this.clampTextScale(data.textScale);
+        if (data.showExerciseMedia !== undefined) this.settings.showExerciseMedia = data.showExerciseMedia !== false;
+        this.saveSettings();
+    }
+
+    _touchConfig() {
+        this.configUpdatedAt = new Date().toISOString();
+        localStorage.setItem(STORAGE_KEYS.CONFIG_UPDATED_AT, this.configUpdatedAt);
+        this._runCloudOp(() => db.upsertConfig(this.getConfigSnapshot(), this.configUpdatedAt));
+    }
+
+    async _syncConfig() {
+        const res = await db.fetchConfig();
+        if (res.status !== 'ok') return { status: res.status, changed: false };
+        if (!res.config) {
+            // Nothing in the cloud yet: seed it with this device's setup
+            const stamp = this.configUpdatedAt || new Date().toISOString();
+            await db.upsertConfig(this.getConfigSnapshot(), stamp);
+            return { status: 'ok', changed: false };
+        }
+        const cloudTime = new Date(res.config.updatedAt || 0).getTime();
+        const localTime = new Date(this.configUpdatedAt || 0).getTime();
+        if (cloudTime > localTime) {
+            const before = JSON.stringify(this.getConfigSnapshot());
+            this.applyConfigSnapshot(res.config.data);
+            this.configUpdatedAt = res.config.updatedAt;
+            localStorage.setItem(STORAGE_KEYS.CONFIG_UPDATED_AT, this.configUpdatedAt);
+            return { status: 'ok', changed: before !== JSON.stringify(this.getConfigSnapshot()) };
+        }
+        if (localTime > cloudTime) {
+            await db.upsertConfig(this.getConfigSnapshot(), this.configUpdatedAt);
+        }
+        return { status: 'ok', changed: false };
+    }
+
+    clampTextScale(val) {
+        const n = Number(val);
+        if (!Number.isFinite(n)) return 1;
+        return Math.min(TEXT_SCALE_MAX, Math.max(TEXT_SCALE_MIN, Math.round(n * 100) / 100));
+    }
+
+    setTextScale(val) {
+        this.settings.textScale = this.clampTextScale(val);
+        this.saveSettings();
+        this._touchConfig();
+        return this.settings.textScale;
+    }
+
+    setShowExerciseMedia(show) {
+        this.settings.showExerciseMedia = Boolean(show);
+        this.saveSettings();
+        this._touchConfig();
+    }
+
+    // =========================================================================
+    // EXERCISE LIBRARY
+    // =========================================================================
+
+    getLibraryExercises() {
+        return Object.values(this.exercises)
+            .filter(ex => !ex.archived)
+            .sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    }
+
+    createExercise(fields) {
+        const name = String(fields.name || '').trim();
+        if (!name) throw new Error('Exercise name is required');
+        let id = 'custom_' + slugify(name);
+        while (this.exercises[id]) id = 'custom_' + slugify(name) + '_' + Math.random().toString(36).slice(2, 6);
+        const weight = Math.max(0, Number(fields.currentWeight ?? fields.startingWeight) || 0);
+        const ex = {
+            id,
+            name,
+            startingWeight: weight,
+            currentWeight: weight,
+            increment: getIncrement(fields),
+            defaultSets: Math.max(1, parseInt(fields.defaultSets, 10) || 3),
+            defaultReps: Math.max(1, parseInt(fields.defaultReps, 10) || 10),
+            consecutiveFailures: 0,
+            custom: true,
+            archived: false,
+            notes: fields.notes || '',
+            mediaUrl: fields.mediaUrl || '',
+            mediaType: fields.mediaType || '',
+            minWeight: Number(fields.minWeight) || 0
+        };
+        this.exercises[id] = ex;
+        this.saveExercises();
+        this._runCloudOp(() => db.upsertExercise(ex));
+        this._touchConfig();
+        return ex;
+    }
+
+    // Edit any exercise (built-in or custom), including its GIF and notes
+    saveExerciseDetails(id, fields) {
+        const ex = this.exercises[id];
+        if (!ex) return null;
+        const next = { ...ex };
+        if (fields.name !== undefined && String(fields.name).trim()) next.name = String(fields.name).trim();
+        if (fields.defaultSets !== undefined) next.defaultSets = Math.max(1, parseInt(fields.defaultSets, 10) || next.defaultSets);
+        if (fields.defaultReps !== undefined) next.defaultReps = Math.max(1, parseInt(fields.defaultReps, 10) || next.defaultReps);
+        if (fields.increment !== undefined) next.increment = getIncrement(fields);
+        if (fields.currentWeight !== undefined && Number.isFinite(Number(fields.currentWeight))) {
+            next.currentWeight = Math.max(0, Number(fields.currentWeight));
+        }
+        if (fields.minWeight !== undefined && Number.isFinite(Number(fields.minWeight))) next.minWeight = Math.max(0, Number(fields.minWeight));
+        ['notes', 'mediaUrl', 'mediaType'].forEach(f => {
+            if (fields[f] !== undefined) next[f] = fields[f] || '';
+        });
+        this.exercises[id] = next;
+        this.saveExercises();
+        this._runCloudOp(() => db.upsertExercise(next));
+        this._touchConfig();
+        return next;
+    }
+
+    // Hides the exercise from the library and routines; history is kept
+    archiveExercise(id) {
+        const ex = this.exercises[id];
+        if (!ex) return;
+        ex.archived = true;
+        this.saveExercises();
+        this.routines.forEach(r => {
+            r.exercises = r.exercises.filter(item => item.exerciseId !== id);
+        });
+        this.saveRoutines();
+    }
+
+    // =========================================================================
+    // ROUTINES
+    // =========================================================================
+
+    getRoutines(includeArchived = false) {
+        return this.routines.filter(r => includeArchived || !r.archived);
+    }
+
+    getRoutine(id) {
+        return this.routines.find(r => r.id === id) || null;
+    }
+
+    getRoutineName(id) {
+        const r = this.getRoutine(id);
+        if (r) return r.name;
+        return id ? `Workout ${id}` : 'Workout';
+    }
+
+    saveRoutine(routine) {
+        const name = String(routine.name || '').trim() || 'New Workout';
+        const items = (routine.exercises || [])
+            .filter(item => this.exercises[item.exerciseId])
+            .map(item => ({
+                exerciseId: item.exerciseId,
+                sets: Math.max(1, parseInt(item.sets, 10) || this.exercises[item.exerciseId].defaultSets || 3),
+                reps: Math.max(1, parseInt(item.reps, 10) || this.exercises[item.exerciseId].defaultReps || 5)
+            }));
+        let existing = routine.id ? this.getRoutine(routine.id) : null;
+        if (existing) {
+            existing.name = name;
+            existing.exercises = items;
+            existing.archived = false;
+        } else {
+            let id = 'r_' + slugify(name);
+            while (this.getRoutine(id)) id = 'r_' + slugify(name) + '_' + Math.random().toString(36).slice(2, 6);
+            existing = { id, name, archived: false, exercises: items };
+            this.routines.push(existing);
+        }
+        this.saveRoutines();
+        return existing;
+    }
+
+    // Archived rather than removed so old sessions still show the routine's name
+    deleteRoutine(id) {
+        const r = this.getRoutine(id);
+        if (!r) return;
+        if (this.getRoutines().length <= 1) throw new Error('Keep at least one routine');
+        r.archived = true;
+        this.saveRoutines();
+    }
+
+    moveRoutine(id, direction) {
+        const active = this.getRoutines();
+        const idx = active.findIndex(r => r.id === id);
+        const target = active[idx + direction];
+        if (idx < 0 || !target) return;
+        const a = this.routines.indexOf(active[idx]);
+        const b = this.routines.indexOf(target);
+        [this.routines[a], this.routines[b]] = [this.routines[b], this.routines[a]];
+        this.saveRoutines();
     }
 
     saveSettings() {
@@ -384,6 +687,7 @@ class Store {
             this.exercises[id] = { ...this.exercises[id], ...updates };
             this.saveExercises();
             this._runCloudOp(() => db.upsertExercise(this.exercises[id]));
+            if (Object.keys(updates).some(k => EXERCISE_META_FIELDS.includes(k))) this._touchConfig();
         }
     }
 
@@ -414,7 +718,13 @@ class Store {
             this.sessions.unshift(session);
         }
         this.saveSessions();
-        this._runCloudOp(() => db.upsertSession(session));
+        this._runCloudOp(async () => {
+            const res = await db.upsertSession(session);
+            // Custom routines need the one-off SQL; the session stays local and retries on next sync
+            if (res && res.status === 'setup_needed') this._needsRoutineSql = true;
+            if (res && res.status === 'ok' && !['A', 'B'].includes(session.workoutType)) this._needsRoutineSql = false;
+            return res;
+        });
     }
 
     deleteSessionRecord(id) {
@@ -423,15 +733,15 @@ class Store {
         this._runCloudOp(() => db.deleteSession(id));
     }
 
-    // Determine the next scheduled workout (A or B)
+    // Determine the next scheduled routine: the one after the last session's routine, in order
     getNextWorkoutType() {
-        if (this.sessions.length === 0) {
-            return 'A'; // Start with Workout A
-        }
-        // Look at the latest session
-        const sorted = this.getSessions();
-        const lastSession = sorted[0];
-        return lastSession.workoutType === 'A' ? 'B' : 'A';
+        const active = this.getRoutines();
+        if (active.length === 0) return 'A';
+        if (this.sessions.length === 0) return active[0].id;
+        const lastSession = this.getSessions()[0];
+        const idx = active.findIndex(r => r.id === lastSession.workoutType);
+        if (idx < 0) return active[0].id;
+        return active[(idx + 1) % active.length].id;
     }
 
     getLastSession() {
@@ -465,8 +775,9 @@ class Store {
             const deloadPct = (this.settings.deloadPercentage || 10) / 100;
             const reduced = ex.currentWeight * (1 - deloadPct);
             // Round to nearest 2.5 or 1 kg depending on increment
-            const step = ex.increment <= 1.0 ? 1.0 : 2.5;
-            const suggestedDeloadWeight = Math.max(20, Math.round(reduced / step) * step);
+            const inc = getIncrement(ex);
+            const step = inc <= 1.0 ? (inc > 0 ? 1.0 : 0.5) : 2.5;
+            const suggestedDeloadWeight = Math.max(getMinWeight(ex), Math.round(reduced / step) * step);
             return {
                 needed: true,
                 currentWeight: ex.currentWeight,
@@ -482,8 +793,9 @@ class Store {
         const ex = this.exercises[exerciseId] || DEFAULT_EXERCISES[exerciseId];
         if (!ex) return null;
 
-        const inc = Number(ex.increment) || 2.5;
-        const step = inc <= 1.0 ? 1.0 : 2.5;
+        const inc = getIncrement(ex);
+        const step = inc <= 1.0 ? (inc > 0 ? 1.0 : 0.5) : 2.5;
+        const minW = getMinWeight(ex);
         const lastPerf = this.getLastExercisePerformance(exerciseId);
         const deloadInfo = this.getDeloadRecommendation(exerciseId);
 
@@ -529,7 +841,9 @@ class Store {
                 delta: 0,
                 status: 'first',
                 badgeText: 'SS STARTING WEIGHT',
-                reason: 'Day 1 baseline — warm up from empty bar (20 kg) & add weight until bar speed slows slightly',
+                reason: ex.custom
+                    ? 'First session — pick a weight you can do with good form for every rep'
+                    : 'Day 1 baseline — warm up from empty bar (20 kg) & add weight until bar speed slows slightly',
                 rippetoeTip
             };
         }
@@ -541,7 +855,7 @@ class Store {
         if (lastPerf.completedSuccessfully) {
             // Layoff check (≥ 14 days away): Rippetoe recommends ~10% lighter return
             if (daysSinceLast >= 14) {
-                const layoffWeight = Math.max(20, Math.round((lastWeight * 0.9) / step) * step);
+                const layoffWeight = Math.max(minW, Math.round((lastWeight * 0.9) / step) * step);
                 return {
                     exerciseId,
                     suggestedWeight: layoffWeight,
@@ -582,45 +896,17 @@ class Store {
 
     // Start a new workout session (applies Mark Rippetoe's Starting Strength suggested weights)
     startWorkout(type) {
-        const template = WORKOUT_TEMPLATES[type];
-        if (!template) throw new Error(`Invalid workout type: ${type}`);
+        const routine = this.getRoutine(type);
+        if (!routine) throw new Error(`Invalid workout type: ${type}`);
+        const items = routine.exercises.filter(item => this.exercises[item.exerciseId] || DEFAULT_EXERCISES[item.exerciseId]);
+        if (items.length === 0) throw new Error(`${routine.name} has no exercises yet`);
 
-        const exercisesData = template.exercises.map(exId => {
-            const ex = this.exercises[exId] || DEFAULT_EXERCISES[exId];
-            const suggestion = this.getSuggestedWeight(exId);
-            const targetWeight = suggestion ? suggestion.suggestedWeight : ex.currentWeight;
-
-            const sets = [];
-            for (let i = 0; i < ex.defaultSets; i++) {
-                sets.push({
-                    setNumber: i + 1,
-                    targetReps: ex.defaultReps,
-                    actualReps: ex.defaultReps,
-                    weight: targetWeight,
-                    completed: false,
-                    isWarmup: false
-                });
-            }
-
-            return {
-                exerciseId: exId,
-                name: ex.name,
-                weight: targetWeight,
-                suggestedWeight: targetWeight,
-                suggestionStatus: suggestion ? suggestion.status : 'first',
-                suggestionBadge: suggestion ? suggestion.badgeText : 'SS WEIGHT',
-                suggestionReason: suggestion ? suggestion.reason : '',
-                rippetoeTip: suggestion ? suggestion.rippetoeTip : '',
-                targetSets: ex.defaultSets,
-                targetReps: ex.defaultReps,
-                sets: sets,
-                completedSuccessfully: false
-            };
-        });
+        const exercisesData = items.map(item => this.buildWorkoutExercise(item.exerciseId, item.sets, item.reps));
 
         this.activeWorkout = {
             id: 'session_' + Date.now(),
-            workoutType: type,
+            workoutType: routine.id,
+            workoutName: routine.name,
             date: new Date().toISOString(),
             currentExerciseIndex: 0,
             currentSetIndex: 0,
@@ -631,6 +917,42 @@ class Store {
 
         this.saveActiveWorkout();
         return this.activeWorkout;
+    }
+
+    // One exercise slot for the active workout, with the suggested weight applied
+    buildWorkoutExercise(exId, setsCount, repsCount) {
+        const ex = this.exercises[exId] || DEFAULT_EXERCISES[exId];
+        const suggestion = this.getSuggestedWeight(exId);
+        const targetWeight = suggestion ? suggestion.suggestedWeight : ex.currentWeight;
+        const nSets = Math.max(1, parseInt(setsCount, 10) || ex.defaultSets || 3);
+        const nReps = Math.max(1, parseInt(repsCount, 10) || ex.defaultReps || 5);
+
+        const sets = [];
+        for (let i = 0; i < nSets; i++) {
+            sets.push({
+                setNumber: i + 1,
+                targetReps: nReps,
+                actualReps: nReps,
+                weight: targetWeight,
+                completed: false,
+                isWarmup: false
+            });
+        }
+
+        return {
+            exerciseId: exId,
+            name: ex.name,
+            weight: targetWeight,
+            suggestedWeight: targetWeight,
+            suggestionStatus: suggestion ? suggestion.status : 'first',
+            suggestionBadge: suggestion ? suggestion.badgeText : 'SS WEIGHT',
+            suggestionReason: suggestion ? suggestion.reason : '',
+            rippetoeTip: suggestion ? suggestion.rippetoeTip : '',
+            targetSets: nSets,
+            targetReps: nReps,
+            sets: sets,
+            completedSuccessfully: false
+        };
     }
 
     getActiveWorkout() {
@@ -760,7 +1082,7 @@ class Store {
 
             if (success) {
                 // Progression Rule 1: Increase next working weight
-                const increment = exDef.increment || 2.5;
+                const increment = getIncrement(exDef);
                 const nextWeight = (Number(exData.weight) || exDef.currentWeight) + increment;
                 exDef.currentWeight = Number(nextWeight.toFixed(2));
                 exDef.consecutiveFailures = 0; // reset failures streak
@@ -991,7 +1313,8 @@ class Store {
             exercises: this.exercises,
             sessions: this.sessions,
             settings: this.settings,
-            bodyEntries: this.bodyEntries
+            bodyEntries: this.bodyEntries,
+            routines: this.routines
         }, null, 2);
     }
 
@@ -1009,6 +1332,10 @@ class Store {
             if (Array.isArray(data.bodyEntries)) {
                 this.bodyEntries = data.bodyEntries;
             }
+            this.routines = Array.isArray(data.routines) && data.routines.length > 0
+                ? data.routines
+                : buildDefaultRoutines(this.exercises);
+            this.saveRoutines();
             this.saveExercises();
             this.saveSessions();
             this.saveSettings();
@@ -1037,7 +1364,9 @@ class Store {
         this.bodyEntries = [];
         this.settings = JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
         this.activeWorkout = null;
+        this.routines = buildDefaultRoutines(this.exercises);
         localStorage.clear();
+        this.saveRoutines();
         this.saveExercises();
         this.saveSessions();
         this.saveBodyEntries();

@@ -195,8 +195,10 @@ export const db = {
             .upsert([sessionRow], { onConflict: 'id' });
 
         if (sessErr) {
+            // 23514 = check constraint: custom routine ids need custom_routines_supabase.sql
+            const needsRoutineSql = String(sessErr.code) === '23514' || String(sessErr.message || '').includes('workout_type');
             return {
-                status: isMissingTableError(sessErr) ? 'setup_needed' : 'error',
+                status: isMissingTableError(sessErr) || needsRoutineSql ? 'setup_needed' : 'error',
                 error: sessErr.message
             };
         }
@@ -310,6 +312,50 @@ export const db = {
             return { status: 'error', error: error.message };
         }
         return { status: 'ok' };
+    },
+
+    // Routines, exercise GIFs/notes and text size, stored as one JSON row (optional table)
+    async fetchConfig() {
+        const sb = await getDbClient();
+        if (!sb) return { status: 'offline' };
+        const { data, error } = await sb.from('ss_app_config').select('*').eq('id', 'default').maybeSingle();
+        if (error) {
+            return { status: isMissingTableError(error) ? 'setup_needed' : 'error', error: error.message };
+        }
+        return {
+            status: 'ok',
+            config: data ? { data: data.data, updatedAt: data.updated_at } : null
+        };
+    },
+
+    async upsertConfig(configData, updatedAt) {
+        const sb = await getDbClient();
+        if (!sb) return { status: 'offline' };
+        const { error } = await sb.from('ss_app_config').upsert([{
+            id: 'default',
+            data: configData,
+            updated_at: updatedAt || new Date().toISOString()
+        }], { onConflict: 'id' });
+        if (error) {
+            return { status: isMissingTableError(error) ? 'setup_needed' : 'error', error: error.message };
+        }
+        return { status: 'ok' };
+    },
+
+    // Upload an exercise GIF/video to the public exercise-media bucket; returns its URL
+    async uploadExerciseMedia(file, exerciseId) {
+        const sb = await getDbClient();
+        if (!sb || !sb.storage) return { status: 'offline' };
+        const ext = (String(file.name || '').split('.').pop() || 'gif').toLowerCase().replace(/[^a-z0-9]/g, '') || 'gif';
+        const path = `${exerciseId || 'exercise'}/${Date.now()}.${ext}`;
+        const { error } = await sb.storage.from('exercise-media').upload(path, file, {
+            contentType: file.type || undefined,
+            upsert: true,
+            cacheControl: '31536000'
+        });
+        if (error) return { status: 'error', error: error.message };
+        const { data } = sb.storage.from('exercise-media').getPublicUrl(path);
+        return { status: 'ok', url: data && data.publicUrl };
     },
 
     async clearAllCloudData() {

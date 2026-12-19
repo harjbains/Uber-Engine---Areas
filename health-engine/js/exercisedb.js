@@ -71,6 +71,41 @@ export async function searchExerciseDb(query) {
     return items;
 }
 
+// ExerciseDB's names for common lifts, so a plain search still finds the usual version
+const ALIASES = [
+    [/^(barbell )?(back )?squats?$/, ['barbell full squat', 'barbell high bar squat']],
+    [/^(barbell )?front squats?$/, ['barbell front squat']],
+    [/^(barbell )?(overhead|military|shoulder) press$/, ['barbell standing military press', 'barbell seated overhead press']],
+    [/^(barbell )?ohp$/, ['barbell standing military press']],
+    [/^(barbell )?bench( press)?$/, ['barbell bench press']],
+    [/^(barbell )?deadlifts?$/, ['barbell deadlift']],
+    [/^(barbell )?power cleans?$/, ['barbell power clean']],
+    [/^(barbell )?rows?$/, ['barbell bent over row']],
+    [/^(barbell )?(romanian deadlift|rdl)s?$/, ['barbell romanian deadlift']],
+    [/^(barbell )?hip thrusts?$/, ['barbell glute bridge', 'barbell hip thrust']]
+];
+
+export function aliasQueries(query) {
+    const q = String(query || '').toLowerCase().replace(/\s+/g, ' ').trim();
+    const hit = ALIASES.find(([re]) => re.test(q));
+    return hit ? hit[1] : [];
+}
+
+/** Searches the name plus ExerciseDB's own names for common lifts, merged without repeats. */
+export async function searchWithAliases(query) {
+    const queries = [String(query || '').trim(), ...aliasQueries(query)].filter(Boolean);
+    const settled = await Promise.allSettled(queries.map(q => searchExerciseDb(q)));
+    if (settled.every(r => r.status === 'rejected')) throw settled[0].reason;
+    const seen = new Set();
+    const out = [];
+    // alias results first: they are the standard version of the lift
+    [...settled.slice(1), settled[0]].forEach(r => {
+        if (r.status !== 'fulfilled') return;
+        r.value.forEach(item => { if (!seen.has(item.exerciseId)) { seen.add(item.exerciseId); out.push(item); } });
+    });
+    return out;
+}
+
 const EQUIP_WORDS = {
     barbell: ['barbell'],
     dumbbells: ['dumbbell'],
@@ -104,6 +139,12 @@ export function rankMatches(name, equipment, items) {
 
 /** Finds the best guess for one of the user's exercises. */
 export async function findBestMatch(name, equipment) {
+    const aliases = aliasQueries(name);
+    if (aliases.length) {
+        const items = await searchWithAliases(name);
+        const exact = items.find(i => i.name.toLowerCase() === aliases[0]);
+        if (exact) return exact;
+    }
     const equipWord = (EQUIP_WORDS[equipment] || [])[0];
     const lower = String(name).toLowerCase();
     let items = await searchExerciseDb(equipWord && !lower.includes(equipWord.split(' ')[0]) ? `${equipWord} ${name}` : name);

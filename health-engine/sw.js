@@ -15,6 +15,7 @@ const ASSETS_TO_CACHE = [
     './js/db.js',
     './js/audio.js',
     './js/media.js',
+    './js/exercisedb.js',
     './js/plates.js',
     './js/library-ui.js',
     './manifest.webmanifest',
@@ -47,6 +48,8 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
     // Only cache GET requests
     if (event.request.method !== 'GET') return;
+    // Leave other sites (Supabase, ExerciseDB GIFs) to the browser
+    if (new URL(event.request.url).origin !== self.location.origin) return;
 
     event.respondWith(
         caches.match(event.request).then((cachedResponse) => {

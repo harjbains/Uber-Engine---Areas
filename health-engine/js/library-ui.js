@@ -7,6 +7,7 @@ import { store, getIncrement, getEquipment, getEquipmentLabel, EQUIPMENT_TYPES, 
 import { db } from './db.js';
 import { playClickFeedback } from './audio.js';
 import { createMediaElement, saveLocalMedia, guessMediaType, isLocalMedia } from './media.js';
+import { searchExerciseDb, rankMatches, findBestMatch, exerciseDbRef, isExerciseDbMedia } from './exercisedb.js';
 
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 
@@ -129,6 +130,13 @@ export class LibraryUI {
                 class: 'btn btn-secondary', text: '+ CREATE EXERCISE',
                 onclick: () => { playClickFeedback(); this.openExerciseEditor(null, () => sheet.rerender()); }
             }));
+            const missing = store.getLibraryExercises().filter(ex => !ex.mediaUrl).length;
+            if (missing) {
+                body.appendChild(h('button', {
+                    class: 'btn btn-secondary', text: `🔎 FIND GIFS FOR ${missing} EXERCISE${missing === 1 ? '' : 'S'}`,
+                    onclick: () => { playClickFeedback(); this.openDemoFinder(() => sheet.rerender()); }
+                }));
+            }
             store.getLibraryExercises().forEach(ex => {
                 body.appendChild(this.exerciseRow(ex, () => this.openExerciseEditor(ex.id, () => sheet.rerender())));
             });
@@ -305,6 +313,118 @@ export class LibraryUI {
     }
 
     // ---------------------------------------------------------------------
+    // ExerciseDB GIF search
+    // ---------------------------------------------------------------------
+
+    openExerciseDbPicker(name, equipment, onPick) {
+        let query = String(name || '').trim();
+        let results = [];
+        let status = '';
+        let seq = 0;
+        const run = async (sheet) => {
+            const mine = ++seq;
+            if (!query.trim()) { results = []; status = 'Type an exercise name to search.'; sheet.rerender(); return; }
+            status = 'Searching…';
+            sheet.rerender();
+            try {
+                const found = await searchExerciseDb(query);
+                if (mine !== seq) return;
+                results = rankMatches(query, equipment, found).slice(0, 30);
+                status = results.length ? '' : 'No matches. Try fewer words, e.g. "curl".';
+            } catch (e) {
+                if (mine !== seq) return;
+                console.warn('ExerciseDB search failed:', e);
+                results = [];
+                status = "Couldn't reach ExerciseDB. Check your connection and try again.";
+            }
+            sheet.rerender();
+        };
+        const sheet = this.openSheet('FIND A GIF', (body, s) => {
+            const input = h('input', {
+                class: 'form-input', type: 'search', placeholder: 'e.g. dumbbell curl', value: query,
+                style: 'user-select: text; -webkit-user-select: text;'
+            });
+            input.addEventListener('input', () => { query = input.value; });
+            input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { input.blur(); run(s); } });
+            body.appendChild(h('div', { class: 'lib-url-row' }, input,
+                h('button', { class: 'btn btn-secondary lib-url-btn', text: 'SEARCH', onclick: () => { playClickFeedback(); run(s); } })));
+            if (status) body.appendChild(h('p', { class: 'lib-hint', text: status }));
+            const grid = h('div', { class: 'edb-grid' });
+            results.forEach(item => {
+                const img = h('img', { class: 'edb-gif', alt: item.name, loading: 'lazy', decoding: 'async' });
+                img.src = item.gifUrl;
+                grid.appendChild(h('button', {
+                    class: 'edb-card',
+                    onclick: () => { playClickFeedback(); s.close(); onPick(item); }
+                }, img, h('span', { class: 'edb-name', text: item.name })));
+            });
+            body.appendChild(grid);
+            body.appendChild(h('p', { class: 'lib-hint edb-credit', text: 'GIFs from ExerciseDB (exercisedb.dev), for personal use.' }));
+            body.appendChild(h('button', { class: 'btn btn-secondary', text: 'CANCEL', onclick: () => s.close() }));
+        });
+        run(sheet);
+    }
+
+    openDemoFinder(onDone) {
+        const list = store.getLibraryExercises().filter(ex => !ex.mediaUrl);
+        const picks = {};   // exerciseId -> item | null (none found) | undefined (looking)
+        let saved = 0;
+        const sheet = this.openSheet('FIND GIFS', (body, s) => {
+            body.appendChild(h('p', { class: 'lib-hint', text: 'Best guesses from ExerciseDB. Tap USE to keep one, or CHANGE to pick another.' }));
+            const left = list.filter(ex => !(store.getExercise(ex.id) || {}).mediaUrl);
+            if (!left.length) body.appendChild(h('p', { class: 'lib-hint', text: 'Every exercise has a demo now.' }));
+            left.forEach(ex => {
+                const pick = picks[ex.id];
+                const apply = (item) => {
+                    store.saveExerciseDetails(ex.id, { mediaUrl: exerciseDbRef(item.exerciseId), mediaType: 'image' });
+                    saved++;
+                    s.rerender();
+                };
+                let thumb;
+                if (pick) {
+                    thumb = h('img', { class: 'lib-thumb lib-thumb-md', alt: pick.name });
+                    thumb.src = pick.gifUrl;
+                } else {
+                    thumb = h('div', { class: 'lib-thumb lib-thumb-md lib-thumb-empty', text: pick === undefined ? '…' : '?' });
+                }
+                body.appendChild(h('div', { class: 'edb-row' }, thumb,
+                    h('span', { class: 'lib-ex-text' },
+                        h('span', { class: 'lib-ex-name', text: ex.name }),
+                        h('span', { class: 'lib-ex-detail', text: pick ? pick.name : pick === undefined ? 'Looking…' : 'No match found' })),
+                    h('span', { class: 'edb-row-actions' },
+                        pick ? h('button', { class: 'lib-edit-btn', text: 'USE', onclick: () => { playClickFeedback(); apply(pick); } }) : null,
+                        h('button', {
+                            class: 'lib-edit-btn edb-change', text: pick ? 'CHANGE' : 'SEARCH',
+                            onclick: () => { playClickFeedback(); this.openExerciseDbPicker(ex.name, getEquipment(ex), apply); }
+                        }))
+                ));
+            });
+            const ready = left.filter(ex => picks[ex.id]);
+            if (ready.length > 1) {
+                body.appendChild(h('button', {
+                    class: 'btn btn-secondary', style: 'margin-top: 12px;', text: `USE ALL ${ready.length} SUGGESTIONS`,
+                    onclick: () => {
+                        playClickFeedback();
+                        ready.forEach(ex => store.saveExerciseDetails(ex.id, { mediaUrl: exerciseDbRef(picks[ex.id].exerciseId), mediaType: 'image' }));
+                        saved += ready.length;
+                        s.rerender();
+                    }
+                }));
+            }
+            body.appendChild(h('p', { class: 'lib-hint edb-credit', text: 'GIFs from ExerciseDB (exercisedb.dev), for personal use.' }));
+            body.appendChild(h('button', { class: 'btn btn-primary', style: 'margin-top: 12px;', text: 'DONE', onclick: () => s.close() }));
+        }, { onClose: () => { if (saved) this.app.refreshAfterLibraryChange(); if (onDone) onDone(); } });
+
+        (async () => {
+            for (const ex of list) {
+                try { picks[ex.id] = await findBestMatch(ex.name, getEquipment(ex)); }
+                catch (e) { picks[ex.id] = null; }
+                if (document.body.contains(sheet.el)) sheet.rerender();
+            }
+        })();
+    }
+
+    // ---------------------------------------------------------------------
     // Exercise editor (create / edit, incl. demo GIF or video)
     // ---------------------------------------------------------------------
 
@@ -324,7 +444,8 @@ export class LibraryUI {
                 equipment: getEquipment(existing)
             }
             : { name: preset.name || '', defaultSets: 3, defaultReps: 10, currentWeight: 0, increment: 2.5, notes: '', mediaUrl: '', mediaType: '', startFrom: 'last', equipment: 'barbell' };
-        let mediaNote = existing && isLocalMedia(existing.mediaUrl) ? 'Saved on this device only.' : '';
+        let mediaNote = existing && isLocalMedia(existing.mediaUrl) ? 'Saved on this device only.'
+            : existing && isExerciseDbMedia(existing.mediaUrl) ? 'GIF from ExerciseDB.' : '';
         let uploading = false;
 
         this.openSheet(existing ? 'EDIT EXERCISE' : 'NEW EXERCISE', (body, s) => {
@@ -392,9 +513,22 @@ export class LibraryUI {
             body.appendChild(previewBox);
             if (mediaNote) body.appendChild(h('p', { class: 'lib-hint', text: mediaNote }));
 
+            body.appendChild(h('button', {
+                class: 'btn btn-secondary', text: '🔎 FIND GIF IN EXERCISEDB',
+                onclick: () => {
+                    playClickFeedback();
+                    this.openExerciseDbPicker(draft.name, draft.equipment, (item) => {
+                        draft.mediaUrl = exerciseDbRef(item.exerciseId);
+                        draft.mediaType = 'image';
+                        mediaNote = `GIF: "${item.name}" from ExerciseDB.`;
+                        s.rerender();
+                    });
+                }
+            }));
+
             const urlInput = h('input', {
                 class: 'form-input', type: 'url', inputmode: 'url', placeholder: 'Paste a GIF or video link (https://…)',
-                value: draft.mediaUrl && !isLocalMedia(draft.mediaUrl) ? draft.mediaUrl : '', style: selectable
+                value: draft.mediaUrl && !isLocalMedia(draft.mediaUrl) && !isExerciseDbMedia(draft.mediaUrl) ? draft.mediaUrl : '', style: selectable
             });
             body.appendChild(h('div', { class: 'lib-url-row' },
                 urlInput,

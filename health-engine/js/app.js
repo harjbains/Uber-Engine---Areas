@@ -27,7 +27,7 @@ import {
 } from './body-analytics.js';
 
 // App version shown in the header and Settings. Update with: node bump.cjs <version>
-export const APP_VERSION = '4.0';
+export const APP_VERSION = '4.1';
 
 const CORE_PROGRESS_EXERCISES = ['squat', 'bench_press', 'overhead_press', 'deadlift'];
 
@@ -270,7 +270,65 @@ class App {
 
         document.getElementById('btn-complete-set').addEventListener('click', () => {
             playClickFeedback();
+            // During a rest the main button skips the rest
+            if (this.restBarActive) {
+                this.skipRestTimer();
+                return;
+            }
             this.handleCompleteSet();
+        });
+
+        document.getElementById('btn-workout-close').addEventListener('click', () => {
+            playClickFeedback();
+            this.renderView('home');
+        });
+        document.getElementById('btn-workout-menu').addEventListener('click', () => {
+            playClickFeedback();
+            this.openModal('modal-workout-menu');
+        });
+        document.querySelectorAll('[data-menu-close]').forEach(btn => {
+            btn.addEventListener('click', () => this.closeModal('modal-workout-menu'));
+        });
+        document.getElementById('btn-open-set-editor').addEventListener('click', () => {
+            playClickFeedback();
+            this.openModal('modal-set-editor');
+        });
+        document.getElementById('btn-rest-pill').addEventListener('click', () => {
+            playClickFeedback();
+            const options = [60, 90, 120, 180, 240, 300];
+            const cur = store.getSettings().restTimerSeconds || 180;
+            const next = options[(options.indexOf(cur) + 1) % options.length] || 180;
+            store.updateSettings({ restTimerSeconds: next });
+            this.renderWorkoutView();
+            this.showToast(`Rest time: ${this.formatClock(next)}`);
+        });
+        document.getElementById('btn-timer-minus15').addEventListener('click', () => {
+            playClickFeedback();
+            this.addTimerSeconds(-15);
+        });
+        document.getElementById('btn-timer-plus15').addEventListener('click', () => {
+            playClickFeedback();
+            this.addTimerSeconds(15);
+        });
+
+        // Home
+        document.getElementById('btn-home-start').addEventListener('click', () => {
+            playClickFeedback();
+            const active = store.getActiveWorkout();
+            if (active && !active.isFinished && active.workoutType === this.homeRoutineId) {
+                this.renderView('workout');
+                return;
+            }
+            const routine = store.getRoutine(this.homeRoutineId);
+            if (routine && routine.exercises.length === 0) {
+                this.library.openRoutineEditor(routine.id);
+                return;
+            }
+            this.handleStartWorkout(this.homeRoutineId);
+        });
+        document.getElementById('btn-home-edit-routine').addEventListener('click', () => {
+            playClickFeedback();
+            this.library.openRoutineEditor(this.homeRoutineId);
         });
 
         document.getElementById('btn-prev-exercise').addEventListener('click', () => {
@@ -306,22 +364,6 @@ class App {
         document.getElementById('btn-toggle-warmup').addEventListener('click', () => {
             playClickFeedback();
             this.toggleWarmupCalculator();
-        });
-
-        // Rest Timer Modal Controls
-        document.getElementById('btn-modal-timer-toggle').addEventListener('click', () => {
-            playClickFeedback();
-            this.toggleRestTimer();
-        });
-
-        document.getElementById('btn-modal-timer-plus30').addEventListener('click', () => {
-            playClickFeedback();
-            this.addTimerSeconds(30);
-        });
-
-        document.getElementById('btn-modal-timer-skip').addEventListener('click', () => {
-            playClickFeedback();
-            this.skipRestTimer();
         });
 
         // Apply Suggested Weight button
@@ -386,6 +428,7 @@ class App {
 
     renderView(viewName) {
         this.currentView = viewName;
+        document.body.classList.toggle('in-workout', viewName === 'workout');
 
         // Update tabs active state
         document.querySelectorAll('.nav-tab').forEach(tab => {
@@ -445,94 +488,105 @@ class App {
     renderHomeView() {
         const nextWorkout = store.getNextWorkoutType();
         const lastSession = store.getLastSession();
-        const weeklyVolume = store.getVolumeThisWeek();
-        const totalVolume = store.getTotalVolumeAllTime();
-        const exercises = store.getExercises();
+        const routines = store.getRoutines();
+        const active = store.getActiveWorkout();
+        const inProgress = active && !active.isFinished ? active.workoutType : null;
 
-        // Update Next badge & one start button per routine (recommended one highlighted)
-        const nextBadge = document.getElementById('home-next-badge');
-        nextBadge.textContent = `NEXT: ${store.getRoutineName(nextWorkout).toUpperCase()}`;
+        if (!this.homeRoutineId || !store.getRoutine(this.homeRoutineId) || store.getRoutine(this.homeRoutineId).archived) {
+            this.homeRoutineId = inProgress || nextWorkout;
+        }
+        const routine = store.getRoutine(this.homeRoutineId) || routines[0];
+        if (!routine) return;
+        this.homeRoutineId = routine.id;
 
-        const formatRoutineSubtext = (routine) => {
-            const parts = routine.exercises.map(item => {
-                const id = item.exerciseId;
-                const ex = exercises[id] || DEFAULT_EXERCISES[id];
-                if (!ex) return null;
-                const sug = store.getSuggestedWeight(id);
-                const w = sug ? sug.suggestedWeight : ex.currentWeight;
-                const shortName = id === 'overhead_press' ? 'OHP' : id === 'bench_press' ? 'Bench' : ex.name;
-                return Number(w) > 0 ? `${shortName} ${w}kg` : shortName;
-            }).filter(Boolean);
-            return parts.length ? parts.join(' • ') : 'No exercises yet – tap Edit Routines';
-        };
-
-        const routineBox = document.getElementById('home-routine-buttons');
-        routineBox.innerHTML = '';
-        store.getRoutines().forEach(routine => {
-            const btn = document.createElement('button');
-            btn.className = `btn btn-huge-workout ${routine.id === nextWorkout ? 'recommended' : 'standard'}`;
-            const label = document.createElement('span');
-            label.textContent = `START ${routine.name.toUpperCase()}`;
-            const sub = document.createElement('span');
-            sub.className = 'workout-subtext';
-            sub.textContent = formatRoutineSubtext(routine);
-            btn.append(label, sub);
-            btn.addEventListener('click', () => {
+        // Routine tabs
+        const tabs = document.getElementById('home-routine-tabs');
+        tabs.innerHTML = '';
+        routines.forEach(r => {
+            const tab = document.createElement('button');
+            tab.type = 'button';
+            tab.className = `fx-tab ${r.id === routine.id ? 'active' : ''}`;
+            tab.setAttribute('role', 'tab');
+            tab.setAttribute('aria-selected', r.id === routine.id ? 'true' : 'false');
+            tab.textContent = r.name;
+            if (r.id === nextWorkout) {
+                const dot = document.createElement('span');
+                dot.className = 'fx-tab-dot';
+                dot.setAttribute('aria-label', 'next up');
+                tab.appendChild(dot);
+            }
+            tab.addEventListener('click', () => {
                 playClickFeedback();
-                if (routine.exercises.length === 0) {
-                    this.library.openRoutineEditor(routine.id);
-                    return;
-                }
-                this.handleStartWorkout(routine.id);
+                this.homeRoutineId = r.id;
+                this.renderHomeView();
             });
-            routineBox.appendChild(btn);
+            tabs.appendChild(tab);
         });
 
-        // Volume info
-        document.getElementById('home-weekly-volume').textContent = `${weeklyVolume.toLocaleString()} KG`;
-        document.getElementById('home-total-volume').textContent = `${totalVolume.toLocaleString()} KG`;
+        // Routine card
+        document.getElementById('home-routine-name').textContent = routine.name;
+        const nextBadge = document.getElementById('home-next-badge');
+        nextBadge.textContent = inProgress === routine.id ? 'IN PROGRESS' : 'NEXT UP';
+        nextBadge.style.display = (routine.id === nextWorkout || inProgress === routine.id) ? '' : 'none';
 
-        // Last session info
+        const rest = store.getSettings().restTimerSeconds || 180;
+        const totalSets = routine.exercises.reduce((n, item) => n + (Number(item.sets) || 0), 0);
+        const estMin = Math.max(5, Math.round((totalSets * (rest + 45)) / 60 / 5) * 5);
+        const n = routine.exercises.length;
+        document.getElementById('home-routine-meta').textContent =
+            n === 0 ? 'No exercises yet' : `Est. ${estMin}m, ${n} exercise${n === 1 ? '' : 's'}`;
+
+        const list = document.getElementById('home-routine-exercises');
+        list.innerHTML = '';
+        routine.exercises.forEach(item => {
+            const ex = store.getExercise(item.exerciseId);
+            if (!ex) return;
+            const row = document.createElement('button');
+            row.type = 'button';
+            row.className = 'fx-ex-row';
+            row.appendChild(this.library.thumb(ex, 'md'));
+            const text = document.createElement('span');
+            text.className = 'fx-ex-row-text';
+            const name = document.createElement('span');
+            name.className = 'fx-ex-row-name';
+            name.textContent = ex.name;
+            const sub = document.createElement('span');
+            sub.className = 'fx-ex-row-sub';
+            const sug = store.getSuggestedWeight(ex.id);
+            let w = sug ? sug.suggestedWeight : ex.currentWeight;
+            if (store.getStartMode(ex) === 'last') {
+                const last = store.getLastExercisePerformance(ex.id);
+                const work = last ? last.sets.filter(st => !st.isWarmup) : [];
+                if (work.length) w = work[work.length - 1].weight;
+            }
+            sub.textContent = `${item.sets} × ${item.reps} reps` + (Number(w) > 0 ? ` · ${w} kg` : '');
+            text.append(name, sub);
+            row.appendChild(text);
+            row.addEventListener('click', () => {
+                playClickFeedback();
+                this.library.openExerciseEditor(ex.id);
+            });
+            list.appendChild(row);
+        });
+
+        // Start / resume
+        const startBtn = document.getElementById('btn-home-start');
+        if (inProgress === routine.id) startBtn.textContent = 'Resume Workout';
+        else if (n === 0) startBtn.textContent = 'Add Exercises';
+        else startBtn.textContent = `Start ${routine.name}`;
+
+        // Stats line
+        document.getElementById('home-weekly-volume').textContent = `${store.getVolumeThisWeek().toLocaleString()} kg`;
+        document.getElementById('home-total-volume').textContent = `${store.getTotalVolumeAllTime().toLocaleString()} kg`;
         if (lastSession) {
             document.getElementById('home-last-workout').textContent = store.getRoutineName(lastSession.workoutType);
-            const sDate = new Date(lastSession.date);
-            document.getElementById('home-last-date').textContent = sDate.toLocaleDateString(undefined, {
+            document.getElementById('home-last-date').textContent = new Date(lastSession.date).toLocaleDateString(undefined, {
                 weekday: 'short', month: 'short', day: 'numeric'
             });
         } else {
-            document.getElementById('home-last-workout').textContent = "None yet";
-            document.getElementById('home-last-date').textContent = "-";
+            document.getElementById('home-last-workout').textContent = 'None yet';
+            document.getElementById('home-last-date').textContent = '';
         }
-
-        // Suggested next working weights list (Starting Strength core lifts)
-        const summaryList = document.getElementById('home-weights-summary');
-        summaryList.innerHTML = '';
-
-        const ssLifts = getProgressExerciseIds();
-        ssLifts.forEach(id => {
-            const ex = exercises[id] || DEFAULT_EXERCISES[id];
-            if (!ex) return;
-            const sug = store.getSuggestedWeight(id);
-            const suggestedW = sug ? sug.suggestedWeight : ex.currentWeight;
-            let tagHtml = '';
-            if (sug && sug.status === 'progress' && sug.delta > 0) {
-                tagHtml = `<span class="ss-mini-tag progress">+${sug.delta} kg</span>`;
-            } else if (sug && (sug.status === 'deload' || sug.status === 'layoff')) {
-                tagHtml = `<span class="ss-mini-tag deload">-10% reset</span>`;
-            } else if (sug && sug.status === 'repeat') {
-                tagHtml = `<span class="ss-mini-tag repeat">repeat</span>`;
-            }
-            const row = document.createElement('div');
-            row.className = 'history-ex-row';
-            row.innerHTML = `
-                <span style="color: var(--text-white); font-weight: 800;">${escapeHtml(ex.name)}</span>
-                <span style="display: flex; align-items: center; gap: 6px;">
-                    ${tagHtml}
-                    <span class="text-blue" style="font-size: calc(17px * var(--ts, 1)); font-weight: 900;">${suggestedW} KG</span>
-                </span>
-            `;
-            summaryList.appendChild(row);
-        });
     }
 
     handleStartWorkout(type) {
@@ -580,126 +634,96 @@ class App {
 
         const currentEx = active.exercises[active.currentExerciseIndex];
         if (!currentEx) return;
-
         const currentSet = currentEx.sets[active.currentSetIndex] || currentEx.sets[0];
+        const exDef = store.getExercise(currentEx.exerciseId) || {};
 
-        // Update header & exercise counter
-        document.getElementById('active-workout-name').textContent = (active.workoutName || store.getRoutineName(active.workoutType)).toUpperCase();
-        document.getElementById('active-exercise-progress-text').textContent = 
+        // Top bar
+        document.getElementById('active-workout-name').textContent = active.workoutName || store.getRoutineName(active.workoutType);
+        document.getElementById('active-exercise-progress-text').textContent =
             `Exercise ${active.currentExerciseIndex + 1} of ${active.exercises.length}`;
 
-        // Dynamic Exercise Card Color Theme
-        const cardEl = document.getElementById('active-exercise-card');
-        if (cardEl) {
-            cardEl.className = 'exercise-focus-card';
-        }
-
-        // Exercise Name & Set Indicator
-        document.getElementById('active-ex-name').textContent = currentEx.name;
+        // Demo, progress segments, name
         this.renderExerciseDemo(currentEx);
+        this.renderExerciseStrip(active);
+        document.getElementById('active-ex-name').textContent = currentEx.name;
+
         const workingCount = currentEx.sets.filter(s => !s.isWarmup).length;
         const doneCount = currentEx.sets.filter(s => s.completed).length;
-        document.getElementById('active-set-badge').textContent =
-            `${doneCount} OF ${currentEx.sets.length} SETS DONE`;
-        this.renderExerciseStrip(active);
+        document.getElementById('active-set-badge').textContent = `${doneCount} of ${currentEx.sets.length} done`;
+        document.getElementById('rest-pill-val').textContent = this.formatClock(store.getSettings().restTimerSeconds || 180);
 
-        // Selected set editor title & actions
+        // One quiet hint line: suggested weight (barbell lifts) or "starting from last time"
+        const weight = (currentSet.weight !== undefined && currentSet.weight !== null) ? Number(currentSet.weight) : Number(currentEx.weight);
+        const hintLabel = document.getElementById('active-suggested-label');
+        const hintReason = document.getElementById('active-suggested-reason');
+        const btnApply = document.getElementById('btn-apply-suggested');
+        const hintBox = document.getElementById('active-suggested-banner');
+        const last = store.getLastExercisePerformance(currentEx.exerciseId);
+        const startsFromLast = currentEx.startMode === 'last' && last;
+        btnApply.style.display = 'none';
+        hintReason.textContent = '';
+        if (startsFromLast) {
+            hintLabel.textContent = '↺ Starting from last session';
+            hintBox.className = 'fx-hint';
+        } else {
+            const sug = store.getSuggestedWeight(currentEx.exerciseId);
+            const sugW = sug ? sug.suggestedWeight : Number(currentEx.suggestedWeight);
+            const status = sug ? sug.status : 'first';
+            const prefix = status === 'deload' || status === 'layoff' ? '⚠️ ' : status === 'repeat' ? '🔁 ' : '💡 ';
+            hintLabel.textContent = `${prefix}Suggested ${sugW} kg`;
+            if (sug && (status === 'deload' || status === 'layoff' || status === 'repeat')) hintReason.textContent = sug.reason;
+            hintBox.className = `fx-hint status-${status}`;
+            if (!currentSet.isWarmup && Math.abs(weight - sugW) > 0.01) {
+                btnApply.style.display = 'inline-flex';
+                btnApply.textContent = `Use ${sugW} kg`;
+            }
+        }
+
+        // Set editor sheet (weight & reps of the selected set)
         const setLabel = currentSet.isWarmup ? `WARM-UP ${currentSet.setNumber}` : `SET ${currentSet.setNumber} OF ${workingCount}`;
         document.getElementById('active-set-editor-title').textContent = currentSet.completed ? `${setLabel} • LOGGED` : setLabel;
         const toggleWarmBtn = document.getElementById('btn-toggle-set-warmup');
         toggleWarmBtn.textContent = currentSet.isWarmup ? 'MAKE WORKING SET' : 'MAKE WARM-UP';
         toggleWarmBtn.style.display = (!currentSet.isWarmup && workingCount <= 1) ? 'none' : '';
-        document.getElementById('btn-remove-set').style.display = currentEx.sets.length > 1 ? '' : 'none';
-        const editorEl = document.querySelector('.set-editor');
-        if (editorEl) editorEl.classList.toggle('is-warmup', Boolean(currentSet.isWarmup));
-
-        // Giant Weight Display
-        const weight = (currentSet.weight !== undefined && currentSet.weight !== null) ? Number(currentSet.weight) : Number(currentEx.weight);
+        document.getElementById('btn-remove-set').style.visibility = currentEx.sets.length > 1 ? 'visible' : 'hidden';
         document.getElementById('active-weight-num').textContent = Number(weight).toFixed(weight % 1 === 0 ? 0 : 1);
-
-        // Starting Strength Suggested Weight Banner (Mark Rippetoe NLP)
-        const liveSuggestion = store.getSuggestedWeight(currentEx.exerciseId);
-        // Always use the live, unified suggestion (latest session of this lift from Workout A or B)
-        const suggestedW = liveSuggestion
-            ? liveSuggestion.suggestedWeight
-            : (currentEx.suggestedWeight !== undefined ? Number(currentEx.suggestedWeight) : Number(weight));
-        const suggestionReason = (liveSuggestion ? liveSuggestion.reason : '') || currentEx.suggestionReason || '';
-        const suggestionStatus = (liveSuggestion ? liveSuggestion.status : '') || currentEx.suggestionStatus || 'first';
-        const suggestedLabelEl = document.getElementById('active-suggested-label');
-        const suggestedReasonEl = document.getElementById('active-suggested-reason');
-        const btnApplySuggested = document.getElementById('btn-apply-suggested');
-        const suggestedBannerEl = document.getElementById('active-suggested-banner');
-
-        const startsFromLast = currentEx.startMode === 'last' && store.getLastExercisePerformance(currentEx.exerciseId);
-        if (startsFromLast) {
-            suggestedLabelEl.textContent = '↺ STARTING FROM LAST SESSION';
-            suggestedReasonEl.textContent = currentEx.suggestionReason || '';
-            suggestedBannerEl.className = 'suggested-weight-banner status-last';
-            btnApplySuggested.style.display = 'none';
-        } else if (suggestedLabelEl) {
-            const badgePrefix = suggestionStatus === 'deload' || suggestionStatus === 'layoff'
-                ? '⚠️ SS SUGGESTED'
-                : suggestionStatus === 'repeat'
-                    ? '🔁 SS SUGGESTED'
-                    : '💡 SS SUGGESTED';
-            const isCustomEx = Boolean((store.getExercise(currentEx.exerciseId) || {}).custom);
-            suggestedLabelEl.textContent = `${isCustomEx ? badgePrefix.replace('SS ', '') : badgePrefix}: ${suggestedW} KG`;
-        }
-        if (!startsFromLast && suggestedReasonEl) {
-            suggestedReasonEl.textContent = suggestionReason || (liveSuggestion ? liveSuggestion.rippetoeTip : '');
-        }
-        if (!startsFromLast && suggestedBannerEl) {
-            suggestedBannerEl.className = `suggested-weight-banner status-${suggestionStatus}`;
-        }
-        if (!startsFromLast && btnApplySuggested) {
-            const differs = !currentSet.isWarmup && Math.abs(Number(weight) - suggestedW) > 0.01;
-            btnApplySuggested.style.display = differs ? 'inline-flex' : 'none';
-            btnApplySuggested.textContent = `USE ${suggestedW} KG`;
-        }
-
-        // Target Reps & Stepper Value
-        document.getElementById('active-target-reps-text').textContent =
-            `Target: ${currentSet.targetReps} reps`;
+        document.getElementById('active-target-reps-text').textContent = `Target: ${currentSet.targetReps} reps`;
         document.getElementById('active-rep-val').textContent = currentSet.actualReps || currentSet.targetReps;
 
-        // Complete Set Button text (clean & single-line)
+        // Main button
         const btnComplete = document.getElementById('btn-complete-set');
-        if (btnComplete) {
+        if (btnComplete && !this.restBarActive) {
             btnComplete.textContent = this.getLogButtonLabel(currentSet);
         }
 
-        // Render Sets Matrix
         this.renderSetsMatrix(currentEx, active.currentSetIndex);
 
-        // Previous Performance Info
-        const lastPerf = store.getLastExercisePerformance(currentEx.exerciseId);
+        // Last time, in one line
         const prevBox = document.getElementById('active-prev-performance');
-        if (lastPerf) {
-            const repsStr = lastPerf.sets.map(s => `${s.isWarmup ? 'W ' : ''}${s.weight}×${s.actualReps}`).join(', ');
-            const dateStr = new Date(lastPerf.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-            prevBox.innerHTML = `${escapeHtml(repsStr)} &bull; <span class="${lastPerf.completedSuccessfully ? 'text-green' : 'text-amber'}">${lastPerf.completedSuccessfully ? 'Success' : 'Missed reps'}</span> (${dateStr})`;
+        if (last) {
+            const repsStr = last.sets.map(s => `${s.isWarmup ? 'W ' : ''}${s.weight}×${s.actualReps}`).join(', ');
+            const dateStr = new Date(last.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+            prevBox.textContent = `${repsStr} (${dateStr})`;
         } else {
-            prevBox.textContent = 'First recorded session for this exercise';
+            prevBox.textContent = 'First time doing this exercise';
         }
 
-        // Deload Recommendation Banner
-        const deloadInfo = store.getDeloadRecommendation(currentEx.exerciseId);
+        // Deload Recommendation Banner (only for auto-progression lifts)
+        const deloadInfo = store.getStartMode(exDef) === 'progression' ? store.getDeloadRecommendation(currentEx.exerciseId) : null;
         const deloadBanner = document.getElementById('workout-deload-banner');
         if (deloadInfo) {
             deloadBanner.style.display = 'block';
-            document.getElementById('workout-deload-text').textContent = 
-                `${deloadInfo.failures} consecutive sessions missed. Suggested deload to ${deloadInfo.suggestedWeight} KG (-10%) to reset and rebuild.`;
+            document.getElementById('workout-deload-text').textContent =
+                `${deloadInfo.failures} sessions missed in a row. Suggested deload to ${deloadInfo.suggestedWeight} kg (-10%).`;
         } else {
             deloadBanner.style.display = 'none';
         }
 
-        // Warmup Calculator
-        this.renderWarmupCalculator(currentEx.exerciseId, weight);
+        // Warm-up calculator (in the options menu)
+        this.renderWarmupCalculator(currentEx.exerciseId, currentEx.weight);
 
-        // Initialize Rest Timer default if not currently running
-        if (!this.timerRunning) {
-            const settings = store.getSettings();
-            this.timerRemaining = settings.restTimerSeconds || 180;
+        if (!this.timerRunning && !this.restBarActive) {
+            this.timerRemaining = store.getSettings().restTimerSeconds || 180;
             this.updateTimerDisplay();
         }
     }
@@ -709,16 +733,21 @@ class App {
         const wrap = document.getElementById('active-ex-demo');
         const toggleBtn = document.getElementById('btn-toggle-demo');
         if (!wrap) return;
-        wrap.innerHTML = '';
         const exDef = store.getExercise(currentEx.exerciseId) || {};
         const show = store.getSettings().showExerciseMedia !== false;
         const hasMedia = Boolean(exDef.mediaUrl);
         const hasNotes = Boolean(exDef.notes && exDef.notes.trim());
 
         if (toggleBtn) {
-            toggleBtn.style.display = hasMedia ? 'inline-flex' : 'none';
-            toggleBtn.textContent = show ? 'HIDE DEMO' : 'SHOW DEMO';
+            toggleBtn.style.display = hasMedia ? '' : 'none';
+            toggleBtn.textContent = show ? 'Hide demo' : 'Show demo';
         }
+
+        // Don't rebuild (and restart) the GIF when only the sets changed
+        const key = [currentEx.exerciseId, exDef.mediaUrl, exDef.notes, show].join('|');
+        if (wrap.dataset.key === key) return;
+        wrap.dataset.key = key;
+        wrap.innerHTML = '';
 
         if (hasMedia && show) {
             const media = createMediaElement(exDef, 'active-demo-media');
@@ -759,12 +788,12 @@ class App {
     }
 
     getLogButtonLabel(set) {
-        if (!set) return '✓ LOG SET';
-        if (set.completed) return '✓ UPDATE THIS SET';
-        return set.isWarmup ? `✓ LOG WARM-UP ${set.setNumber}` : `✓ LOG SET ${set.setNumber}`;
+        if (!set) return 'Log Set';
+        if (set.completed) return 'Update Set';
+        return set.isWarmup ? 'Log Warm-up' : 'Log Set';
     }
 
-    // Set table: one row per set with last session's numbers alongside
+    // Big, simple set rows: Set | Kgs | Reps | tick
     renderSetsMatrix(currentEx, activeSetIndex) {
         const body = document.getElementById('active-sets-matrix');
         body.innerHTML = '';
@@ -775,72 +804,103 @@ class App {
 
         currentEx.sets.forEach((set, idx) => {
             const prev = store.getPreviousSet(currentEx.exerciseId, set, currentEx.sets);
-            const row = document.createElement('button');
-            row.type = 'button';
-            row.className = 'set-row'
+            const selected = idx === activeSetIndex;
+            const row = document.createElement('div');
+            row.className = 'fx-row fx-set'
                 + (set.isWarmup ? ' warmup' : '')
                 + (set.completed ? ' done' : '')
-                + (idx === activeSetIndex ? ' selected' : '');
+                + (selected ? ' selected' : '');
             row.setAttribute('role', 'row');
-            row.setAttribute('aria-label', `${set.isWarmup ? 'Warm-up' : 'Set'} ${set.setNumber}${set.completed ? ', logged' : ''}`);
 
-            const cell = (cls, text) => {
-                const el = document.createElement('span');
-                el.className = cls;
-                el.setAttribute('role', 'cell');
-                el.textContent = text;
-                return el;
+            const num = document.createElement('span');
+            num.className = 'fx-set-num';
+            num.textContent = set.isWarmup ? `W${set.setNumber}` : String(set.setNumber);
+
+            const val = (text, label, sub) => {
+                const b = document.createElement('button');
+                b.type = 'button';
+                b.className = 'fx-set-val';
+                b.setAttribute('aria-label', label);
+                const main = document.createElement('span');
+                main.className = 'fx-set-main';
+                main.textContent = text;
+                b.appendChild(main);
+                if (sub) {
+                    const subEl = document.createElement('span');
+                    subEl.className = 'fx-set-prev';
+                    subEl.textContent = sub;
+                    b.appendChild(subEl);
+                }
+                b.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    playClickFeedback();
+                    this.selectSet(idx);
+                    if (selected) this.openModal('modal-set-editor');
+                });
+                return b;
             };
-            const shownReps = set.completed ? set.actualReps : set.targetReps;
-            row.append(
-                cell('set-col-num', set.isWarmup ? `W${set.setNumber}` : String(set.setNumber)),
-                cell('set-col-prev', prev ? `${fmt(prev.weight)} × ${prev.actualReps}` : '–'),
-                cell('set-col-kg', fmt(set.weight)),
-                cell('set-col-reps', String(shownReps)),
-                cell('set-col-check', set.completed ? '✓' : '')
-            );
-            row.addEventListener('click', () => {
-                const active = store.getActiveWorkout();
-                active.currentSetIndex = idx;
-                store.saveActiveWorkout();
+            const shownReps = set.completed ? set.actualReps : (set.actualReps || set.targetReps);
+            const kgBtn = val(fmt(set.weight), `Weight ${fmt(set.weight)} kg`, prev ? `last ${fmt(prev.weight)}` : '');
+            const repBtn = val(String(shownReps), `${shownReps} reps`, prev ? `last ${prev.actualReps}` : '');
+
+            const tick = document.createElement('button');
+            tick.type = 'button';
+            tick.className = 'fx-tick';
+            tick.textContent = '✓';
+            tick.setAttribute('aria-label', set.completed ? 'Logged' : `Log ${set.isWarmup ? 'warm-up' : 'set'} ${set.setNumber}`);
+            tick.addEventListener('click', (e) => {
+                e.stopPropagation();
                 playClickFeedback();
-                this.renderWorkoutView();
+                this.selectSet(idx);
+                if (this.restBarActive) {
+                    this.stopRestTimer();
+                    this.setRestBar(false);
+                }
+                this.handleCompleteSet();
+            });
+
+            row.append(num, kgBtn, repBtn, tick);
+            row.addEventListener('click', () => {
+                playClickFeedback();
+                this.selectSet(idx);
             });
             body.appendChild(row);
         });
     }
 
-    // Every exercise of the workout as a chip with its progress; tap to jump
+    selectSet(idx) {
+        const active = store.getActiveWorkout();
+        if (!active) return;
+        if (active.currentSetIndex === idx) return;
+        active.currentSetIndex = idx;
+        store.saveActiveWorkout();
+        this.renderWorkoutView();
+    }
+
+    // One thin segment per exercise (filled = done, blue = current); tap to jump
     renderExerciseStrip(active) {
         const strip = document.getElementById('workout-ex-strip');
         if (!strip) return;
         strip.innerHTML = '';
-        let activeChip = null;
         active.exercises.forEach((ex, idx) => {
             const done = ex.sets.filter(s => s.completed).length;
             const total = ex.sets.length;
-            const chip = document.createElement('button');
-            chip.type = 'button';
-            chip.className = 'wk-chip'
+            const seg = document.createElement('button');
+            seg.type = 'button';
+            seg.className = 'fx-seg'
                 + (idx === active.currentExerciseIndex ? ' current' : '')
                 + (done === total && total > 0 ? ' complete' : '');
-            const name = document.createElement('span');
-            name.className = 'wk-chip-name';
-            name.textContent = ex.name;
-            const count = document.createElement('span');
-            count.className = 'wk-chip-count';
-            count.textContent = done === total && total > 0 ? '✓ done' : `${done}/${total}`;
-            chip.append(name, count);
-            chip.addEventListener('click', () => {
+            seg.setAttribute('aria-label', `${ex.name}: ${done} of ${total} sets done`);
+            const fill = document.createElement('span');
+            fill.className = 'fx-seg-fill';
+            fill.style.width = `${total ? (done / total) * 100 : 0}%`;
+            seg.appendChild(fill);
+            seg.addEventListener('click', () => {
                 playClickFeedback();
                 this.jumpToExercise(idx);
             });
-            strip.appendChild(chip);
-            if (idx === active.currentExerciseIndex) activeChip = chip;
+            strip.appendChild(seg);
         });
-        if (activeChip && typeof activeChip.scrollIntoView === 'function') {
-            try { activeChip.scrollIntoView({ inline: 'center', block: 'nearest' }); } catch (_) {}
-        }
     }
 
     jumpToExercise(idx) {
@@ -943,6 +1003,7 @@ class App {
                 store.saveActiveWorkout();
             }
         }
+        this.renderWorkoutView();
     }
 
     showToast(msg) {
@@ -1019,8 +1080,8 @@ class App {
             previewEl.textContent = `Next: ${currentEx.name.toUpperCase()} • ${nextLabel} (${nextSet.weight} KG × ${nextSet.targetReps})`;
         }
 
-        // Open Rest Timer Modal
-        this.openModal('modal-rest-timer');
+        // Show the rest bar above the main button
+        this.setRestBar(true);
 
         // Start countdown (warm-ups only need a short breather)
         const restSeconds = store.getSettings().restTimerSeconds || 180;
@@ -1141,6 +1202,7 @@ class App {
         this.stopRestTimer();
         const settings = store.getSettings();
         this.timerRemaining = seconds || settings.restTimerSeconds || 180;
+        this.timerTotal = this.timerRemaining;
         this.timerRunning = true;
         this.updateTimerDisplay();
 
@@ -1198,7 +1260,7 @@ class App {
     }
 
     finishRestInterval() {
-        this.closeModal('modal-rest-timer');
+        this.setRestBar(false);
 
         // Default immediately into the next set or next exercise without requiring a "Start Set" tap
         this.renderWorkoutView();
@@ -1223,16 +1285,41 @@ class App {
     }
 
     addTimerSeconds(sec) {
-        this.timerRemaining += sec;
+        this.timerRemaining = Math.max(1, this.timerRemaining + sec);
+        this.timerTotal = Math.max(this.timerTotal || 0, this.timerRemaining);
         this.updateTimerDisplay();
     }
 
+    formatClock(totalSec) {
+        const t = Math.max(0, Math.round(totalSec));
+        return `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`;
+    }
+
     updateTimerDisplay() {
-        const mins = Math.floor(this.timerRemaining / 60);
-        const secs = this.timerRemaining % 60;
-        const display = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
         const displayEl = document.getElementById('modal-rest-timer-display');
-        if (displayEl) displayEl.textContent = display;
+        if (displayEl) displayEl.textContent = this.formatClock(this.timerRemaining);
+        const fill = document.getElementById('rest-bar-fill');
+        if (fill) {
+            const total = this.timerTotal || this.timerRemaining || 1;
+            fill.style.width = `${Math.max(0, Math.min(100, (this.timerRemaining / total) * 100))}%`;
+        }
+    }
+
+    setRestBar(visible) {
+        this.restBarActive = visible;
+        const bar = document.getElementById('rest-bar');
+        if (bar) bar.style.display = visible ? 'flex' : 'none';
+        const btn = document.getElementById('btn-complete-set');
+        if (btn) {
+            btn.classList.toggle('fx-primary-outline', visible);
+            if (visible) {
+                btn.textContent = 'Skip rest';
+            } else {
+                const a = store.getActiveWorkout();
+                const ex = a && a.exercises[a.currentExerciseIndex];
+                btn.textContent = this.getLogButtonLabel(ex && ex.sets[a.currentSetIndex]);
+            }
+        }
     }
 
     // =========================================================================
@@ -1294,6 +1381,8 @@ class App {
 
     confirmFinishWorkout() {
         this.stopRestTimer();
+        this.setRestBar(false);
+        this.homeRoutineId = null;
         store.finishActiveWorkout();
         this.closeModal('modal-finish-summary');
         this.renderView('home');

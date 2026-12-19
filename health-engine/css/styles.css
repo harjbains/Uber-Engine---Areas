@@ -3524,3 +3524,838 @@ html[data-theme="light"] .btn-full-ctrl.active {
 .set-row .set-col-reps {
     overflow: visible;
 }
+
+/* =========================================================================
+   v4.1 SIMPLE LAYOUT: clean home routine card, focused workout screen,
+   rest bar, one big primary button
+   ========================================================================= */
+
+.app-subtitle {
+    display: none;
+}
+
+.app-title {
+    font-size: calc(19px * min(var(--ts, 1), 1.15));
+}
+
+/* Workout is full screen: no app header, no bottom nav */
+body.in-workout .app-header,
+body.in-workout .bottom-nav {
+    display: none;
+}
+
+body.in-workout #app {
+    padding-bottom: 0;
+}
+
+/* ---------- Home ---------- */
+.fx-tabs {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    padding: 2px 0 12px;
+    scrollbar-width: none;
+}
+
+.fx-tabs::-webkit-scrollbar {
+    display: none;
+}
+
+.fx-tab {
+    position: relative;
+    flex: 0 0 auto;
+    min-height: 40px;
+    padding: 8px 16px;
+    border-radius: 999px;
+    border: 1px solid var(--border-color);
+    background: var(--bg-card);
+    color: var(--text-muted);
+    font-family: inherit;
+    font-size: calc(15px * var(--ts, 1));
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.fx-tab.active {
+    background: var(--text-white);
+    border-color: var(--text-white);
+    color: var(--bg-card);
+}
+
+.fx-tab-dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    margin-left: 6px;
+    border-radius: 50%;
+    background: var(--accent-blue);
+    vertical-align: middle;
+}
+
+.fx-card {
+    background: var(--bg-card);
+    border-radius: 18px;
+    padding: 16px 14px 6px;
+    margin-bottom: 14px;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+}
+
+.fx-card-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 10px;
+    margin-bottom: 6px;
+}
+
+.fx-card-title {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    font-size: calc(22px * var(--ts, 1));
+    font-weight: 800;
+    color: var(--text-white);
+}
+
+.fx-tag {
+    font-size: calc(11px * var(--ts, 1));
+    font-weight: 800;
+    letter-spacing: 0.5px;
+    color: var(--accent-blue);
+    background: var(--accent-blue-bg);
+    padding: 3px 8px;
+    border-radius: 6px;
+}
+
+.fx-card-meta {
+    font-size: calc(14px * var(--ts, 1));
+    color: var(--text-muted);
+    margin-top: 2px;
+}
+
+.fx-link-btn {
+    background: none;
+    border: none;
+    color: var(--accent-blue);
+    font-family: inherit;
+    font-size: calc(15px * var(--ts, 1));
+    font-weight: 700;
+    padding: 6px 4px;
+    cursor: pointer;
+}
+
+.fx-ex-list {
+    display: flex;
+    flex-direction: column;
+}
+
+.fx-ex-row {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    width: 100%;
+    padding: 12px 0;
+    background: none;
+    border: none;
+    color: var(--text-white);
+    font-family: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.fx-ex-row .lib-thumb {
+    width: calc(64px * min(var(--ts, 1), 1.3));
+    height: calc(64px * min(var(--ts, 1), 1.3));
+    border-radius: 12px;
+    background: var(--bg-input);
+}
+
+.fx-ex-row .lib-thumb-empty {
+    border: none;
+    font-size: calc(22px * var(--ts, 1));
+}
+
+.fx-ex-row-text {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+}
+
+.fx-ex-row-name {
+    font-size: calc(17px * var(--ts, 1));
+    font-weight: 700;
+}
+
+.fx-ex-row-sub {
+    font-size: calc(14px * var(--ts, 1));
+    color: var(--text-muted);
+}
+
+.fx-add-row {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    width: 100%;
+    padding: 12px 0 14px;
+    background: none;
+    border: none;
+    border-top: 1px solid var(--border-color);
+    margin-top: 4px;
+    color: var(--text-muted);
+    font-family: inherit;
+    font-size: calc(15px * var(--ts, 1));
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.fx-add-plus {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: calc(64px * min(var(--ts, 1), 1.3));
+    font-size: calc(28px * var(--ts, 1));
+    color: var(--accent-blue);
+    font-weight: 400;
+}
+
+.fx-stats {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    margin-bottom: 12px;
+}
+
+html.text-scaled-big .fx-stats {
+    grid-template-columns: 1fr;
+}
+
+.fx-stat {
+    background: var(--bg-card);
+    border-radius: 14px;
+    padding: 10px 12px;
+    min-width: 0;
+}
+
+.fx-stat-label {
+    font-size: calc(12px * var(--ts, 1));
+    color: var(--text-muted);
+}
+
+.fx-stat-val {
+    font-size: calc(15px * var(--ts, 1));
+    font-weight: 800;
+    color: var(--text-white);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.fx-stat-sub {
+    font-size: calc(12px * var(--ts, 1));
+    color: var(--text-muted);
+}
+
+/* ---------- Bottom dock (home + workout) ---------- */
+.fx-dock-spacer {
+    height: calc(80px * min(var(--ts, 1), 1.3));
+}
+
+.fx-dock-spacer-tall {
+    height: calc(170px * min(var(--ts, 1), 1.3));
+}
+
+.fx-dock {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    max-width: 600px;
+    margin: 0 auto;
+    z-index: 900;
+    background: var(--bg-main);
+    padding: 10px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+}
+
+/* Home dock sits above the bottom nav */
+.fx-dock-home {
+    bottom: 58px;
+    background: linear-gradient(to top, var(--bg-main) 70%, transparent);
+    padding-bottom: 10px;
+}
+
+.fx-dock-row {
+    display: flex;
+    gap: 12px;
+}
+
+.fx-primary {
+    flex: 1;
+    width: 100%;
+    min-height: calc(58px * min(var(--ts, 1), 1.3));
+    border-radius: 18px;
+    border: 2px solid var(--accent-blue);
+    background: var(--accent-blue);
+    color: #ffffff;
+    font-family: inherit;
+    font-size: calc(20px * var(--ts, 1));
+    font-weight: 700;
+    cursor: pointer;
+    box-shadow: 0 4px 14px rgba(3, 105, 201, 0.25);
+}
+
+.fx-primary.fx-primary-outline {
+    background: var(--bg-card);
+    color: var(--accent-blue);
+    box-shadow: none;
+}
+
+.fx-square {
+    flex: 0 0 auto;
+    width: calc(58px * min(var(--ts, 1), 1.3));
+    min-height: calc(58px * min(var(--ts, 1), 1.3));
+    border-radius: 16px;
+    border: none;
+    background: var(--bg-card);
+    color: var(--text-white);
+    font-family: inherit;
+    font-size: calc(24px * var(--ts, 1));
+    font-weight: 700;
+    cursor: pointer;
+}
+
+/* Rest bar: full width, green fill counts down */
+.fx-rest {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin: 0 -16px 10px;
+    min-height: calc(84px * min(var(--ts, 1), 1.3));
+    background: var(--bg-card);
+    overflow: hidden;
+}
+
+.fx-rest-fill {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 100%;
+    background: #5fae6f;
+    transition: width 1s linear;
+}
+
+.fx-rest-adj,
+.fx-rest-time {
+    position: relative;
+    z-index: 1;
+}
+
+.fx-rest-adj {
+    min-width: 76px;
+    min-height: 64px;
+    background: none;
+    border: none;
+    color: var(--text-white);
+    font-family: inherit;
+    font-size: calc(18px * var(--ts, 1));
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.fx-rest-time {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+}
+
+#modal-rest-timer-display {
+    font-size: calc(52px * min(var(--ts, 1), 1.3));
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-white);
+    letter-spacing: 1px;
+}
+
+.fx-rest-label {
+    font-size: calc(14px * var(--ts, 1));
+    color: var(--text-muted);
+}
+
+html[data-theme="light"] .fx-rest-adj,
+html[data-theme="light"] #modal-rest-timer-display {
+    color: #ffffff;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+}
+
+html[data-theme="light"] .fx-rest-label {
+    color: rgba(255, 255, 255, 0.85);
+}
+
+/* ---------- Workout ---------- */
+.fx-topbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 0 10px;
+}
+
+.fx-round {
+    flex: 0 0 auto;
+    width: calc(46px * min(var(--ts, 1), 1.25));
+    height: calc(46px * min(var(--ts, 1), 1.25));
+    border-radius: 50%;
+    border: 1px solid var(--border-color);
+    background: var(--bg-card);
+    color: var(--text-white);
+    font-family: inherit;
+    font-size: calc(20px * min(var(--ts, 1), 1.25));
+    font-weight: 700;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.fx-round-text small {
+    font-size: 0.65em;
+}
+
+.fx-topbar-title {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+}
+
+#active-workout-name {
+    font-size: calc(15px * var(--ts, 1));
+    font-weight: 800;
+    color: var(--text-white);
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+#active-exercise-progress-text {
+    font-size: calc(12px * var(--ts, 1));
+    color: var(--text-muted);
+}
+
+.fx-demo {
+    margin: 0 -16px 10px;
+    background: #ffffff;
+}
+
+html[data-theme="dark"] .fx-demo {
+    background: #000;
+}
+
+.fx-demo .active-demo-frame {
+    border: none;
+    border-radius: 0;
+    background: transparent;
+}
+
+.fx-demo .active-demo-media {
+    max-height: 260px;
+    background: transparent;
+}
+
+.fx-demo .active-demo-notes {
+    margin: 0;
+    border-radius: 0;
+    background: var(--bg-card);
+    color: var(--text-muted);
+    padding: 8px 16px;
+}
+
+.fx-progress {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 14px;
+}
+
+.fx-seg {
+    position: relative;
+    flex: 1;
+    height: 22px;
+    padding: 0;
+    background: none;
+    border: none;
+    cursor: pointer;
+}
+
+.fx-seg::before,
+.fx-seg-fill {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 8px;
+    height: 6px;
+    border-radius: 3px;
+}
+
+.fx-seg::before {
+    right: 0;
+    background: var(--border-color);
+}
+
+.fx-seg-fill {
+    background: var(--accent-green);
+}
+
+.fx-seg.current .fx-seg-fill {
+    background: var(--accent-blue);
+}
+
+.fx-seg.current::before {
+    box-shadow: 0 0 0 2px var(--accent-blue-bg);
+}
+
+.fx-ex {
+    padding: 0;
+}
+
+.fx-ex-name {
+    font-size: calc(26px * var(--ts, 1));
+    font-weight: 800;
+    color: var(--text-white);
+    margin-bottom: 10px;
+}
+
+.fx-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+.fx-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 40px;
+    padding: 6px 14px;
+    border-radius: 12px;
+    border: none;
+    background: var(--bg-card);
+    color: var(--text-white);
+    font-family: inherit;
+    font-size: calc(15px * var(--ts, 1));
+    cursor: pointer;
+}
+
+.fx-pill b {
+    color: var(--accent-blue);
+    font-weight: 700;
+}
+
+.fx-pill-plain {
+    cursor: default;
+    color: var(--text-muted);
+}
+
+.fx-hint {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 10px;
+    font-size: calc(14px * var(--ts, 1));
+    color: var(--text-muted);
+    margin-bottom: 8px;
+}
+
+.fx-hint .fx-link-btn {
+    font-size: calc(14px * var(--ts, 1));
+    padding: 2px 0;
+}
+
+.fx-hint-sub {
+    width: 100%;
+    font-size: calc(13px * var(--ts, 1));
+}
+
+.fx-hint-sub:empty {
+    display: none;
+}
+
+.fx-table {
+    margin: 0 -16px;
+}
+
+.fx-row {
+    display: grid;
+    grid-template-columns: 18% 1fr 1fr 20%;
+    align-items: center;
+    padding: 0 16px;
+}
+
+.fx-head {
+    min-height: 40px;
+    font-size: calc(15px * var(--ts, 1));
+    color: var(--text-muted);
+}
+
+.fx-head span:first-child,
+.fx-set-num {
+    text-align: center;
+}
+
+.fx-set {
+    min-height: calc(72px * min(var(--ts, 1), 1.3));
+    cursor: pointer;
+}
+
+.fx-set.selected {
+    background: var(--bg-card);
+}
+
+html[data-theme="light"] .fx-set.selected {
+    background: #f1f4f9;
+}
+
+html[data-theme="light"] .view-section#view-workout {
+    background: transparent;
+}
+
+.fx-set-num {
+    font-size: calc(19px * var(--ts, 1));
+    font-weight: 700;
+    color: var(--text-white);
+}
+
+.fx-set.warmup .fx-set-num {
+    color: var(--accent-amber);
+}
+
+.fx-set-val {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    background: none;
+    border: none;
+    padding: 6px 0;
+    font-family: inherit;
+    cursor: pointer;
+    color: var(--text-muted);
+}
+
+.fx-set-main {
+    font-size: calc(34px * min(var(--ts, 1), 1.35));
+    font-weight: 600;
+    line-height: 1.1;
+    font-variant-numeric: tabular-nums;
+}
+
+.fx-set-prev {
+    font-size: calc(12px * var(--ts, 1));
+    color: var(--text-dim);
+    margin-top: 2px;
+}
+
+.fx-set.done .fx-set-val {
+    color: var(--text-white);
+}
+
+.fx-set.selected .fx-set-main {
+    color: var(--accent-blue);
+    text-decoration: underline;
+    text-decoration-thickness: 2px;
+    text-underline-offset: 4px;
+}
+
+.fx-tick {
+    justify-self: center;
+    width: 52px;
+    height: 52px;
+    background: none;
+    border: none;
+    font-size: calc(28px * min(var(--ts, 1), 1.3));
+    font-weight: 700;
+    color: var(--border-color);
+    cursor: pointer;
+}
+
+.fx-set.done .fx-tick {
+    color: #5cc04a;
+}
+
+.fx-ghost {
+    min-height: 64px;
+}
+
+.fx-ghost-btn {
+    background: none;
+    border: none;
+    font-family: inherit;
+    color: var(--text-dim);
+    font-size: calc(16px * var(--ts, 1));
+    font-weight: 600;
+    padding: 10px 0;
+    cursor: pointer;
+    text-align: left;
+}
+
+.fx-ghost-btn[aria-label="Add a set"] {
+    text-align: center;
+    font-size: calc(30px * var(--ts, 1));
+    font-weight: 300;
+}
+
+.fx-ghost-warm {
+    color: var(--accent-amber);
+}
+
+.fx-ghost-del {
+    text-align: center;
+}
+
+.fx-last {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    margin-top: 14px;
+    font-size: calc(14px * var(--ts, 1));
+    color: var(--text-muted);
+}
+
+.fx-last-label {
+    font-weight: 700;
+    color: var(--text-white);
+}
+
+/* Bottom sheets (set editor, workout options) */
+.fx-sheet-backdrop {
+    align-items: flex-end;
+    padding: 0;
+}
+
+.fx-sheet {
+    max-width: 600px;
+    border-radius: 22px 22px 0 0;
+    border: none;
+    padding: 20px 18px calc(18px + env(safe-area-inset-bottom, 0px));
+}
+
+.fx-menu {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 12px;
+}
+
+.fx-menu-pair {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+}
+
+.fx-menu-item {
+    min-height: 52px;
+    padding: 10px 14px;
+    border-radius: 12px;
+    border: 1px solid var(--border-color);
+    background: var(--bg-input);
+    color: var(--text-white);
+    font-family: inherit;
+    font-size: calc(15px * var(--ts, 1));
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+}
+
+/* Light theme: lighter page so white cards stand out like a modern app */
+html[data-theme="light"] {
+    --bg-main: #f3f5f8;
+}
+
+html[data-theme="light"] .fx-card,
+html[data-theme="light"] .fx-stat {
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+}
+
+html[data-theme="light"] .fx-tab.active {
+    background: #111827;
+    border-color: #111827;
+    color: #ffffff;
+}
+
+/* Workout page sits on the card colour (white in light theme) */
+body.in-workout,
+body.in-workout #app,
+body.in-workout .fx-dock {
+    background: var(--bg-card);
+}
+
+body.in-workout .fx-pill,
+body.in-workout .fx-square,
+body.in-workout .fx-rest {
+    background: var(--bg-input);
+}
+
+body.in-workout .fx-set.selected {
+    background: var(--bg-input);
+}
+
+html[data-theme="light"] body.in-workout .fx-set.selected {
+    background: #f2f5fa;
+}
+
+html[data-theme="light"] .set-toast {
+    background: #111827;
+    border-color: #111827;
+    color: #ffffff;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.25);
+}
+
+/* Large text: keep the set rows and top bar inside the screen */
+.fx-row > * {
+    min-width: 0;
+}
+
+.fx-row {
+    grid-template-columns: 16% 1.15fr 1fr 18%;
+}
+
+.fx-set-main {
+    font-size: calc(34px * min(var(--ts, 1), 1.2));
+}
+
+.fx-ghost-btn {
+    font-size: calc(16px * min(var(--ts, 1), 1.3));
+    white-space: nowrap;
+}
+
+.fx-ghost-btn[aria-label="Add a set"] {
+    font-size: calc(30px * min(var(--ts, 1), 1.2));
+}
+
+.fx-head {
+    font-size: calc(15px * min(var(--ts, 1), 1.3));
+}
+
+.fx-set-num {
+    font-size: calc(19px * min(var(--ts, 1), 1.3));
+}
+
+html.text-scaled-big #active-exercise-progress-text,
+html.text-scaled-big #btn-open-text-size-workout {
+    display: none;
+}
+
+#active-exercise-progress-text {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+}
+
+.fx-rest-adj {
+    min-width: 64px;
+}

@@ -331,7 +331,7 @@ export class LibraryUI {
                 if (mine !== seq) return;
                 const preferred = new Set(aliasQueries(query));
                 const ranked = rankMatches(query, equipment, found);
-                results = [...ranked.filter(i => preferred.has(i.name.toLowerCase())), ...ranked.filter(i => !preferred.has(i.name.toLowerCase()))].slice(0, 40);
+                results = [...ranked.filter(i => preferred.has(i.name.toLowerCase())), ...ranked.filter(i => !preferred.has(i.name.toLowerCase()))].slice(0, 60);
                 status = results.length ? '' : 'No matches. Try fewer words, e.g. "curl".';
             } catch (e) {
                 if (mine !== seq) return;

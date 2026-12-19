@@ -65,7 +65,11 @@ async function getJson(url) {
 export async function searchExerciseDb(query) {
     const q = String(query || '').trim();
     if (!q) return [];
-    const json = await getJson(`${EDB_BASE}/exercises/search?search=${encodeURIComponent(q)}`);
+    const base = `${EDB_BASE}/exercises/search?search=${encodeURIComponent(q)}`;
+    // Ask for more than the default page; if the API rejects the limit, fall back to a plain search
+    let json;
+    try { json = await getJson(`${base}&limit=50`); }
+    catch (e) { json = await getJson(base); }
     const items = toList(json).map(clean).filter(Boolean);
     items.forEach(remember);
     return items;

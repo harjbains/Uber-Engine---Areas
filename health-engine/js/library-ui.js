@@ -3,7 +3,7 @@
  * Everything is built with DOM nodes (textContent) so custom names can't inject markup.
  */
 
-import { store, getIncrement, TEXT_SCALE_MIN, TEXT_SCALE_MAX } from './store.js';
+import { store, getIncrement, getEquipment, getEquipmentLabel, EQUIPMENT_TYPES, TEXT_SCALE_MIN, TEXT_SCALE_MAX } from './store.js';
 import { db } from './db.js';
 import { playClickFeedback } from './audio.js';
 import { createMediaElement, saveLocalMedia, guessMediaType, isLocalMedia } from './media.js';
@@ -138,7 +138,7 @@ export class LibraryUI {
     }
 
     exerciseRow(ex, onTap, rightLabel) {
-        const detail = `${ex.defaultSets}×${ex.defaultReps} • ${formatKg(ex.currentWeight)} • +${getIncrement(ex)} kg`;
+        const detail = `${getEquipmentLabel(ex)} • ${ex.defaultSets}×${ex.defaultReps} • ${formatKg(ex.currentWeight)} • +${getIncrement(ex)} kg`;
         return h('button', {
             class: 'lib-ex-row',
             onclick: () => { playClickFeedback(); onTap(); }
@@ -320,9 +320,10 @@ export class LibraryUI {
                 notes: existing.notes || '',
                 mediaUrl: existing.mediaUrl || '',
                 mediaType: existing.mediaType || '',
-                startFrom: store.getStartMode(existing)
+                startFrom: store.getStartMode(existing),
+                equipment: getEquipment(existing)
             }
-            : { name: preset.name || '', defaultSets: 3, defaultReps: 10, currentWeight: 0, increment: 2.5, notes: '', mediaUrl: '', mediaType: '', startFrom: 'last' };
+            : { name: preset.name || '', defaultSets: 3, defaultReps: 10, currentWeight: 0, increment: 2.5, notes: '', mediaUrl: '', mediaType: '', startFrom: 'last', equipment: 'barbell' };
         let mediaNote = existing && isLocalMedia(existing.mediaUrl) ? 'Saved on this device only.' : '';
         let uploading = false;
 
@@ -341,6 +342,16 @@ export class LibraryUI {
                 inp.addEventListener('input', () => { draft[key] = inp.value; });
                 return inp;
             };
+            body.appendChild(h('div', { class: 'form-group' },
+                h('label', { class: 'form-label', text: 'Equipment' }),
+                h('div', { class: 'lib-equip-row' }, EQUIPMENT_TYPES.map(t => h('button', {
+                    class: `lib-equip-btn ${draft.equipment === t.id ? 'active' : ''}`,
+                    'aria-pressed': draft.equipment === t.id ? 'true' : 'false',
+                    text: t.label,
+                    onclick: () => { playClickFeedback(); draft.equipment = t.id; s.rerender(); }
+                })))
+            ));
+
             body.appendChild(h('div', { class: 'lib-grid-2' },
                 field('Sets', numInput('defaultSets', '1', '1')),
                 field('Reps', numInput('defaultReps', '1', '1'))

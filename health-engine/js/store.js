@@ -17,7 +17,28 @@ const STORAGE_KEYS = {
 };
 
 // Exercise fields that live only in the app config (not in ss_exercises columns)
-export const EXERCISE_META_FIELDS = ['custom', 'archived', 'mediaUrl', 'mediaType', 'notes', 'minWeight', 'startFrom'];
+export const EXERCISE_META_FIELDS = ['custom', 'archived', 'mediaUrl', 'mediaType', 'notes', 'minWeight', 'startFrom', 'equipment'];
+
+export const EQUIPMENT_TYPES = [
+    { id: 'barbell', label: 'Barbell' },
+    { id: 'dumbbells', label: 'Dumbbells' },
+    { id: 'ez_bar', label: 'EZ bar' },
+    { id: 'other', label: 'Other' }
+];
+
+const BARBELL_LIFTS = ['squat', 'bench_press', 'overhead_press', 'deadlift', 'power_clean'];
+
+// Built-in lifts are barbell work unless changed; custom ones say what they are
+export function getEquipment(ex) {
+    if (!ex) return 'other';
+    if (EQUIPMENT_TYPES.some(t => t.id === ex.equipment)) return ex.equipment;
+    return BARBELL_LIFTS.includes(ex.id) ? 'barbell' : 'other';
+}
+
+export function getEquipmentLabel(ex) {
+    const t = EQUIPMENT_TYPES.find(e => e.id === getEquipment(ex));
+    return t ? t.label : 'Other';
+}
 
 export const TEXT_SCALE_MIN = 0.9;
 export const TEXT_SCALE_MAX = 2.0;
@@ -563,6 +584,7 @@ class Store {
             mediaUrl: fields.mediaUrl || '',
             mediaType: fields.mediaType || '',
             startFrom: fields.startFrom === 'progression' ? 'progression' : 'last',
+            equipment: EQUIPMENT_TYPES.some(t => t.id === fields.equipment) ? fields.equipment : 'other',
             minWeight: Number(fields.minWeight) || 0
         };
         this.exercises[id] = ex;
@@ -585,6 +607,7 @@ class Store {
             next.currentWeight = Math.max(0, Number(fields.currentWeight));
         }
         if (fields.minWeight !== undefined && Number.isFinite(Number(fields.minWeight))) next.minWeight = Math.max(0, Number(fields.minWeight));
+        if (fields.equipment !== undefined && EQUIPMENT_TYPES.some(t => t.id === fields.equipment)) next.equipment = fields.equipment;
         ['notes', 'mediaUrl', 'mediaType', 'startFrom'].forEach(f => {
             if (fields[f] !== undefined) next[f] = fields[f] || '';
         });

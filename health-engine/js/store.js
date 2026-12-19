@@ -4,6 +4,7 @@
  */
 
 import { db } from './db.js';
+import { PUREHIM_EXERCISES, PUREHIM_BUILTIN_NOTES, PUREHIM_ROUTINES, PUREHIM_PLAN_KEY } from './plans.js';
 
 const STORAGE_KEYS = {
     APP_STATE: 'ss_app_state_v1',
@@ -424,6 +425,7 @@ class Store {
             this.saveRoutines(false);
         }
         this.configUpdatedAt = localStorage.getItem(STORAGE_KEYS.CONFIG_UPDATED_AT) || null;
+        this.addPlanOnce();
 
         // Load body measurements history
         const storedBody = localStorage.getItem(STORAGE_KEYS.BODY_ENTRIES);
@@ -447,6 +449,52 @@ class Store {
 
     saveExercises() {
         localStorage.setItem(STORAGE_KEYS.EXERCISES, JSON.stringify(this.exercises));
+    }
+
+    // Adds the PureHim 6-day plan once per device. Fixed ids mean a plan that already
+    // arrived from another device (or was deleted, which archives it) is left alone.
+    addPlanOnce() {
+        const flagKey = 'ss_plans_added_v1';
+        let added = [];
+        try { added = JSON.parse(localStorage.getItem(flagKey) || '[]'); } catch (e) { added = []; }
+        if (added.includes(PUREHIM_PLAN_KEY)) return false;
+        const changed = this.addPureHimPlan();
+        added.push(PUREHIM_PLAN_KEY);
+        localStorage.setItem(flagKey, JSON.stringify(added));
+        return changed;
+    }
+
+    addPureHimPlan() {
+        let changed = false;
+        Object.entries(PUREHIM_EXERCISES).forEach(([id, f]) => {
+            if (this.exercises[id]) return;
+            const ex = {
+                id, name: f.name, startingWeight: 0, currentWeight: 0,
+                increment: f.increment, defaultSets: 3, defaultReps: 12, consecutiveFailures: 0,
+                custom: true, archived: false, notes: f.notes || '', mediaUrl: '', mediaType: '',
+                startFrom: 'last', equipment: f.equipment, minWeight: 0
+            };
+            this.exercises[id] = ex;
+            this._runCloudOp(() => db.upsertExercise(ex));
+            changed = true;
+        });
+        Object.entries(PUREHIM_BUILTIN_NOTES).forEach(([id, notes]) => {
+            const ex = this.exercises[id];
+            if (ex && !ex.notes) { ex.notes = notes; changed = true; }
+        });
+        PUREHIM_ROUTINES.forEach(r => {
+            if (this.routines.some(x => x.id === r.id)) return;
+            this.routines.push({
+                id: r.id, name: r.name, archived: false,
+                exercises: r.exercises.filter(([exId]) => this.exercises[exId]).map(([exerciseId, sets, reps]) => ({ exerciseId, sets, reps }))
+            });
+            changed = true;
+        });
+        if (changed) {
+            this.saveExercises();
+            this.saveRoutines();
+        }
+        return changed;
     }
 
     saveRoutines(touch = true) {

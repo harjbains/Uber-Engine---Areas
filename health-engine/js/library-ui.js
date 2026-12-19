@@ -6,7 +6,8 @@
 import { store, getIncrement, getEquipment, getEquipmentLabel, EQUIPMENT_TYPES, TEXT_SCALE_MIN, TEXT_SCALE_MAX } from './store.js';
 import { db } from './db.js';
 import { playClickFeedback } from './audio.js';
-import { createMediaElement, saveLocalMedia, guessMediaType, isLocalMedia } from './media.js';
+import { createMediaElement, saveLocalMedia, guessMediaType, isLocalMedia, effectiveMediaUrl } from './media.js';
+import { DEMO_TEMPLATES, createDemoSvg, demoRef, isDemoMedia, findDemoTemplate } from './demos.js';
 import { isExerciseDbMedia } from './exercisedb.js';
 import { searchFreeExercises, findFreeExerciseMatch, freeExerciseRef, freeExerciseFrames, isFreeExerciseMedia } from './freeexercise.js';
 
@@ -77,7 +78,7 @@ export class LibraryUI {
     }
 
     thumb(ex, size = 'sm') {
-        const media = createMediaElement(ex, `lib-thumb lib-thumb-${size}`);
+        const media = createMediaElement(ex, `lib-thumb lib-thumb-${size}`, { still: 'b' });
         if (media) return media;
         return h('div', { class: `lib-thumb lib-thumb-${size} lib-thumb-empty`, text: (ex.name || '?').slice(0, 1).toUpperCase() });
     }
@@ -131,13 +132,6 @@ export class LibraryUI {
                 class: 'btn btn-secondary', text: '+ CREATE EXERCISE',
                 onclick: () => { playClickFeedback(); this.openExerciseEditor(null, () => sheet.rerender()); }
             }));
-            const missing = store.getLibraryExercises().filter(ex => !ex.mediaUrl || isExerciseDbMedia(ex.mediaUrl)).length;
-            if (missing) {
-                body.appendChild(h('button', {
-                    class: 'btn btn-secondary', text: `🔎 FIND PICTURES FOR ${missing} EXERCISE${missing === 1 ? '' : 'S'}`,
-                    onclick: () => { playClickFeedback(); this.openDemoFinder(() => sheet.rerender()); }
-                }));
-            }
             store.getLibraryExercises().forEach(ex => {
                 body.appendChild(this.exerciseRow(ex, () => this.openExerciseEditor(ex.id, () => sheet.rerender())));
             });
@@ -155,7 +149,7 @@ export class LibraryUI {
             this.thumb(ex),
             h('span', { class: 'lib-ex-text' },
                 h('span', { class: 'lib-ex-name', text: ex.name }),
-                h('span', { class: 'lib-ex-detail', text: detail + (ex.mediaUrl ? '' : ' • no demo') })
+                h('span', { class: 'lib-ex-detail', text: detail + (effectiveMediaUrl(ex) ? '' : ' • no demo') })
             ),
             h('span', { class: 'lib-ex-chevron', text: rightLabel || '›' })
         );
@@ -316,6 +310,20 @@ export class LibraryUI {
     // ---------------------------------------------------------------------
     // Exercise pictures (Free Exercise DB: start and end photos, shown alternating)
     // ---------------------------------------------------------------------
+
+    openDemoPicker(onPick) {
+        this.openSheet('CHOOSE A DEMO', (body, s) => {
+            const grid = h('div', { class: 'edb-grid' });
+            Object.entries(DEMO_TEMPLATES).forEach(([id, tpl]) => {
+                grid.appendChild(h('button', {
+                    class: 'edb-card',
+                    onclick: () => { playClickFeedback(); s.close(); onPick(id); }
+                }, createDemoSvg(id, { className: 'edb-gif' }), h('span', { class: 'edb-name', text: tpl.label })));
+            });
+            body.appendChild(grid);
+            body.appendChild(h('button', { class: 'btn btn-secondary', style: 'margin-top: 10px;', text: 'CANCEL', onclick: () => s.close() }));
+        });
+    }
 
     openPicturePicker(name, equipment, onPick) {
         let query = String(name || '').trim();
@@ -510,8 +518,9 @@ export class LibraryUI {
             // --- Demo media ---
             body.appendChild(h('div', { class: 'lib-section-title', text: 'DEMO GIF OR VIDEO' }));
             const previewBox = h('div', { class: 'lib-media-preview' });
-            if (draft.mediaUrl) {
-                const media = createMediaElement({ name: draft.name || 'Exercise', mediaUrl: draft.mediaUrl, mediaType: draft.mediaType }, 'lib-media-el');
+            const previewEx = { id: existing ? existing.id : '', name: draft.name || 'Exercise', mediaUrl: draft.mediaUrl, mediaType: draft.mediaType };
+            if (effectiveMediaUrl(previewEx)) {
+                const media = createMediaElement(previewEx, 'lib-media-el');
                 previewBox.appendChild(media);
                 previewBox.appendChild(h('div', { class: 'lib-media-broken-msg', text: "Couldn't load this demo. Check the link." }));
             } else {
@@ -519,15 +528,16 @@ export class LibraryUI {
             }
             body.appendChild(previewBox);
             if (mediaNote) body.appendChild(h('p', { class: 'lib-hint', text: mediaNote }));
+            else if (!draft.mediaUrl && effectiveMediaUrl(previewEx)) body.appendChild(h('p', { class: 'lib-hint', text: 'Showing the matching animated demo. Choose another below, or add your own GIF.' }));
 
             body.appendChild(h('button', {
-                class: 'btn btn-secondary', text: '🔎 FIND A PICTURE',
+                class: 'btn btn-secondary', text: '🎬 CHOOSE ANIMATED DEMO',
                 onclick: () => {
                     playClickFeedback();
-                    this.openPicturePicker(draft.name, draft.equipment, (item) => {
-                        draft.mediaUrl = freeExerciseRef(item.id);
+                    this.openDemoPicker((tpl) => {
+                        draft.mediaUrl = demoRef(tpl);
                         draft.mediaType = 'image';
-                        mediaNote = `Picture: "${item.name}" from Free Exercise DB.`;
+                        mediaNote = `Animated demo: ${DEMO_TEMPLATES[tpl].label}.`;
                         s.rerender();
                     });
                 }
@@ -597,7 +607,7 @@ export class LibraryUI {
             }));
             if (draft.mediaUrl) {
                 body.appendChild(h('button', {
-                    class: 'btn btn-secondary lib-danger-text', text: 'REMOVE DEMO',
+                    class: 'btn btn-secondary lib-danger-text', text: findDemoTemplate({ id: existing ? existing.id : '', name: draft.name }) ? 'USE THE AUTOMATIC DEMO' : 'REMOVE DEMO',
                     onclick: () => { draft.mediaUrl = ''; draft.mediaType = ''; mediaNote = ''; s.rerender(); }
                 }));
             }

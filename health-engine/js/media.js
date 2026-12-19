@@ -7,7 +7,24 @@
 import { isExerciseDbMedia, resolveExerciseDbGif } from './exercisedb.js';
 import { isFreeExerciseMedia, freeExerciseFrames } from './freeexercise.js';
 
+import { isDemoMedia, findDemoTemplate, createDemoSvg } from './demos.js';
+
 const FRAME_MS = 1100;
+
+/**
+ * What an exercise shows as its demo: its own upload or link if it has one, otherwise the
+ * matching animated illustration. Older ExerciseDB GIFs and photos give way to the illustration.
+ */
+export function effectiveMediaUrl(ex) {
+    if (!ex) return '';
+    const url = ex.mediaUrl || '';
+    if (isDemoMedia(url)) return url;
+    if (!url || isFreeExerciseMedia(url) || isExerciseDbMedia(url)) {
+        const tpl = findDemoTemplate(ex);
+        if (tpl) return `demo:${tpl}`;
+    }
+    return url;
+}
 
 const DB_NAME = 'ss_media_v1';
 const STORE_NAME = 'media';
@@ -77,8 +94,11 @@ export function guessMediaType(url, mimeType = '') {
  * Builds an <img> or looping muted <video> for an exercise's demo.
  * Returns null when the exercise has no demo.
  */
-export function createMediaElement(ex, className = '') {
-    if (!ex || !ex.mediaUrl) return null;
+export function createMediaElement(ex, className = '', options = {}) {
+    const ref = effectiveMediaUrl(ex);
+    if (!ref) return null;
+    if (isDemoMedia(ref)) return createDemoSvg(ref.slice(5), { className, still: options.still, label: `${ex.name} demo` });
+    if (ref !== ex.mediaUrl) ex = { ...ex, mediaUrl: ref };
     if (isFreeExerciseMedia(ex.mediaUrl)) return createFrameAnimation(ex, className);
     const type = ex.mediaType || guessMediaType(ex.mediaUrl);
     let el;

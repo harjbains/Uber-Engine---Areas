@@ -5,7 +5,7 @@
 import { store, DEFAULT_EXERCISES, getIncrement, getEquipment, getEquipmentLabel } from './store.js';
 import { BAR_WEIGHT, PLATES, computeLoading, describeSide, renderBarbell } from './plates.js';
 import { LibraryUI } from './library-ui.js';
-import { createMediaElement } from './media.js';
+import { createMediaElement, effectiveMediaUrl } from './media.js';
 import { playTimerCompleteBeep, playClickFeedback } from './audio.js';
 import {
     CurvedScaleDial,
@@ -28,7 +28,7 @@ import {
 } from './body-analytics.js';
 
 // App version shown in the header and Settings. Update with: node bump.cjs <version>
-export const APP_VERSION = '4.8';
+export const APP_VERSION = '4.9';
 
 const CORE_PROGRESS_EXERCISES = ['squat', 'bench_press', 'overhead_press', 'deadlift'];
 
@@ -740,7 +740,7 @@ class App {
         if (!wrap) return;
         const exDef = store.getExercise(currentEx.exerciseId) || {};
         const show = store.getSettings().showExerciseMedia !== false;
-        const hasMedia = Boolean(exDef.mediaUrl);
+        const hasMedia = Boolean(effectiveMediaUrl(exDef));
         const hasNotes = Boolean(exDef.notes && exDef.notes.trim());
 
         if (toggleBtn) {
@@ -749,7 +749,7 @@ class App {
         }
 
         // Don't rebuild (and restart) the GIF when only the sets changed
-        const key = [currentEx.exerciseId, exDef.mediaUrl, exDef.notes, show].join('|');
+        const key = [currentEx.exerciseId, effectiveMediaUrl(exDef), exDef.notes, show].join('|');
         if (wrap.dataset.key === key) return;
         wrap.dataset.key = key;
         wrap.innerHTML = '';

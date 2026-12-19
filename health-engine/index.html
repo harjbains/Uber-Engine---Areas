@@ -13,7 +13,7 @@
     <link rel="manifest" href="manifest.webmanifest">
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%23000'/><text x='50' y='65' font-size='48' font-weight='900' fill='%2338bdf8' text-anchor='middle'>SS</text></svg>">
     
-    <link rel="stylesheet" href="css/styles.css?v=3.9">
+    <link rel="stylesheet" href="css/styles.css?v=4.0">
 </head>
 <body>
     <div id="app">
@@ -23,14 +23,19 @@
                 <div style="display: flex; align-items: center; gap: 8px;">
                     <span class="app-subtitle">Novice Linear Progression</span>
                     <span id="header-sync-badge" class="sync-pill syncing">DB: SYNCING</span>
-                    <span class="sync-pill app-version-label">v3.9</span>
+                    <span class="sync-pill app-version-label">v4.0</span>
                 </div>
                 <h1 class="app-title">STARTING STRENGTH</h1>
             </div>
-            <button id="btn-open-settings" class="btn-header-action" aria-label="Settings">
-                <span>⚙️</span>
-                <span>SETTINGS</span>
-            </button>
+            <div class="header-actions">
+                <button id="btn-open-text-size" class="btn-header-action btn-text-size" data-open-text-size aria-label="Theme and text size">
+                    <span class="text-size-icon">A<small>A</small></span>
+                </button>
+                <button id="btn-open-settings" class="btn-header-action" aria-label="Settings">
+                    <span>⚙️</span>
+                    <span class="header-settings-label">SETTINGS</span>
+                </button>
+            </div>
         </header>
 
         <!-- Main Viewport -->
@@ -67,14 +72,11 @@
 
                 <!-- Giant Next Workout Launch Buttons -->
                 <div style="margin-top: 10px; margin-bottom: 24px;">
-                    <button id="btn-start-workout-a" class="btn btn-huge-workout recommended">
-                        <span>START WORKOUT A</span>
-                        <span id="home-workout-a-subtext" class="workout-subtext">Squat &bull; Bench Press &bull; Deadlift</span>
-                    </button>
-
-                    <button id="btn-start-workout-b" class="btn btn-huge-workout standard">
-                        <span>START WORKOUT B</span>
-                        <span id="home-workout-b-subtext" class="workout-subtext">Squat &bull; Overhead Press &bull; Deadlift</span>
+                    <div id="home-routine-buttons">
+                        <!-- One start button per routine, populated by JS -->
+                    </div>
+                    <button id="btn-open-library" class="btn btn-secondary" data-open-library>
+                        ✏️ EDIT ROUTINES &amp; EXERCISES
                     </button>
                 </div>
 
@@ -82,7 +84,7 @@
                 <div class="card">
                     <div class="card-title">
                         <span>SUGGESTED NEXT WEIGHTS</span>
-                        <span class="text-muted" style="font-size: 11px; font-weight: 800;">STARTING STRENGTH</span>
+                        <span class="text-muted" style="font-size: calc(11px * var(--ts, 1)); font-weight: 800;">STARTING STRENGTH</span>
                     </div>
                     <div id="home-weights-summary" class="history-exercises-summary">
                         <!-- Populated by JS -->
@@ -98,13 +100,18 @@
                 <div class="active-workout-header">
                     <div>
                         <span id="active-workout-name" class="history-volume-badge">WORKOUT A</span>
-                        <div id="active-exercise-progress-text" style="font-weight: 800; font-size: 14px; margin-top: 4px; color: var(--text-muted);">
+                        <div id="active-exercise-progress-text" style="font-weight: 800; font-size: calc(14px * var(--ts, 1)); margin-top: 4px; color: var(--text-muted);">
                             Exercise 1 of 3
                         </div>
                     </div>
-                    <button id="btn-substitute-exercise" class="btn-header-action" style="min-height: 38px; font-size: 13px;">
-                        <span>⇄</span> SUBSTITUTE
-                    </button>
+                    <div class="workout-header-actions">
+                        <button id="btn-edit-current-exercise" class="btn-header-action" style="min-height: 38px; font-size: calc(13px * var(--ts, 1));" aria-label="Edit this exercise">
+                            ✏️ EDIT
+                        </button>
+                        <button id="btn-substitute-exercise" class="btn-header-action" style="min-height: 38px; font-size: calc(13px * var(--ts, 1));">
+                            <span>⇄</span> SWAP
+                        </button>
+                    </div>
                 </div>
 
                 <!-- Deload Suggestion Banner (If 3 consecutive failures) -->
@@ -113,68 +120,92 @@
                     <div id="workout-deload-text" class="alert-body">
                         3 failed sessions detected. Recommended 10% deload to rebuild momentum.
                     </div>
-                    <button id="btn-accept-deload" class="btn btn-secondary" style="margin-top: 8px; margin-bottom: 0; min-height: 44px; font-size: 14px;">
+                    <button id="btn-accept-deload" class="btn btn-secondary" style="margin-top: 8px; margin-bottom: 0; min-height: 44px; font-size: calc(14px * var(--ts, 1));">
                         ACCEPT DELOAD (-10%)
                     </button>
                 </div>
 
+                <!-- Exercise overview: every exercise in this workout, tap to jump -->
+                <div id="workout-ex-strip" class="wk-strip" aria-label="Exercises in this workout"></div>
+
                 <!-- Exercise Focus Card (Single Exercise at a time) -->
                 <div id="active-exercise-card" class="exercise-focus-card">
-                    <h2 id="active-ex-name" class="exercise-title">SQUAT</h2>
-                    <div id="active-set-badge" class="set-indicator-badge">SET 1 OF 3</div>
-
-                    <!-- Sets Matrix Chips -->
-                    <div id="active-sets-matrix" class="sets-matrix-container">
-                        <!-- Chips for Set 1, Set 2, Set 3 -->
+                    <div class="wk-ex-head">
+                        <h2 id="active-ex-name" class="exercise-title">SQUAT</h2>
+                        <div id="active-set-badge" class="set-indicator-badge">SET 1 OF 3</div>
+                        <button id="btn-toggle-demo" class="btn-demo-toggle" style="display: none;">HIDE DEMO</button>
                     </div>
 
-                    <!-- Starting Strength Suggested Weight Pill -->
+                    <!-- Exercise demo GIF / video + form notes -->
+                    <div id="active-ex-demo" class="active-demo-wrap" style="display: none;"></div>
+
+                    <!-- Suggested weight / where this session starts from -->
                     <div id="active-suggested-banner" class="suggested-weight-banner">
                         <div class="suggested-weight-top">
-                            <span id="active-suggested-label" class="suggested-weight-badge">💡 SS SUGGESTED: 40 KG</span>
+                            <span id="active-suggested-label" class="suggested-weight-badge">💡 SUGGESTED: 40 KG</span>
                             <button id="btn-apply-suggested" class="btn-apply-suggested" style="display: none;">USE SUGGESTED</button>
                         </div>
-                        <div id="active-suggested-reason" class="suggested-weight-reason">
-                            Starting Strength Novice Linear Progression
+                        <div id="active-suggested-reason" class="suggested-weight-reason"></div>
+                    </div>
+
+                    <!-- Set log table: Set | Previous | kg | Reps | done -->
+                    <div class="set-table" role="table" aria-label="Sets">
+                        <div class="set-table-head" role="row">
+                            <span role="columnheader">SET</span>
+                            <span role="columnheader">PREVIOUS</span>
+                            <span role="columnheader">KG</span>
+                            <span role="columnheader">REPS</span>
+                            <span role="columnheader" aria-label="Done">✓</span>
+                        </div>
+                        <div id="active-sets-matrix" class="set-table-body">
+                            <!-- One row per set -->
                         </div>
                     </div>
-
-                    <!-- Giant Numerical Weight Display -->
-                    <div class="giant-weight-container" id="container-weight-click" title="Tap to set custom weight">
-                        <span id="active-weight-num" class="giant-weight-display">100.0</span>
-                        <span class="giant-weight-unit">KG</span>
-                        <div class="tap-to-edit-hint">TAP NUMBER TO EDIT WEIGHT DIRECTLY</div>
+                    <div class="set-add-row">
+                        <button id="btn-add-warmup-set" class="btn-set-add">+ WARM-UP SET</button>
+                        <button id="btn-add-working-set" class="btn-set-add">+ ADD SET</button>
                     </div>
 
-                    <!-- Quick Weight Adjust Buttons -->
-                    <div class="weight-adjust-row">
-                        <button id="btn-weight-minus-25" class="btn-adjust">- 2.5 KG</button>
-                        <button id="btn-weight-minus-1" class="btn-adjust">- 1.0 KG</button>
-                        <button id="btn-weight-plus-1" class="btn-adjust">+ 1.0 KG</button>
-                        <button id="btn-weight-plus-25" class="btn-adjust">+ 2.5 KG</button>
-                    </div>
-
-                    <!-- Target & Actual Repetitions Stepper -->
-                    <div class="rep-control-container">
-                        <div class="rep-control-label">
-                            <div class="rep-control-title">COMPLETED REPS</div>
-                            <div id="active-target-reps-text" class="rep-control-target">Target: 5 reps</div>
+                    <!-- Selected set editor -->
+                    <div class="set-editor">
+                        <div class="set-editor-top">
+                            <span id="active-set-editor-title" class="set-editor-title">SET 1</span>
+                            <span class="set-editor-actions">
+                                <button id="btn-toggle-set-warmup" class="btn-set-mini">MAKE WARM-UP</button>
+                                <button id="btn-remove-set" class="btn-set-mini btn-set-mini-danger" aria-label="Remove this set">REMOVE</button>
+                            </span>
                         </div>
-                        <div class="rep-stepper">
-                            <button id="btn-rep-minus" class="btn-step" aria-label="Decrease reps">-</button>
-                            <span id="active-rep-val" class="rep-value-display">5</span>
-                            <button id="btn-rep-plus" class="btn-step" aria-label="Increase reps">+</button>
-                        </div>
-                    </div>
 
-                    <!-- Complete Set Button (Single line, compact) -->
-                    <button id="btn-complete-set" class="btn btn-complete-set">
-                        ✓ COMPLETE SET
-                    </button>
+                        <div class="giant-weight-container" id="container-weight-click" title="Tap to type a weight">
+                            <span id="active-weight-num" class="giant-weight-display">100.0</span>
+                            <span class="giant-weight-unit">KG</span>
+                            <div class="tap-to-edit-hint">TAP NUMBER TO TYPE A WEIGHT</div>
+                        </div>
+                        <div class="weight-adjust-row">
+                            <button id="btn-weight-minus-25" class="btn-adjust">- 2.5</button>
+                            <button id="btn-weight-minus-1" class="btn-adjust">- 1</button>
+                            <button id="btn-weight-plus-1" class="btn-adjust">+ 1</button>
+                            <button id="btn-weight-plus-25" class="btn-adjust">+ 2.5</button>
+                        </div>
+
+                        <div class="rep-control-container">
+                            <div class="rep-control-label">
+                                <div class="rep-control-title">REPS</div>
+                                <div id="active-target-reps-text" class="rep-control-target">Target: 5 reps</div>
+                            </div>
+                            <div class="rep-stepper">
+                                <button id="btn-rep-minus" class="btn-step" aria-label="Decrease reps">-</button>
+                                <span id="active-rep-val" class="rep-value-display">5</span>
+                                <button id="btn-rep-plus" class="btn-step" aria-label="Increase reps">+</button>
+                            </div>
+                        </div>
+
+                        <button id="btn-complete-set" class="btn btn-complete-set">✓ LOG SET</button>
+                    </div>
 
                     <!-- Previous Session Info -->
                     <div class="previous-session-box">
-                        <div class="prev-title">PREVIOUS SESSION PERFORMANCE</div>
+                        <div class="prev-title">LAST TIME</div>
                         <div id="active-prev-performance" class="prev-detail">
                             None recorded (First session)
                         </div>
@@ -184,7 +215,7 @@
                 <!-- Warmup Sets Calculator (Collapsible) -->
                 <div class="warmup-container">
                     <div id="btn-toggle-warmup" class="warmup-header">
-                        <span style="font-weight: 800; font-size: 14px;">WARM-UP CALCULATOR</span>
+                        <span style="font-weight: 800; font-size: calc(14px * var(--ts, 1));">WARM-UP CALCULATOR</span>
                         <span id="warmup-toggle-arrow">▼</span>
                     </div>
                     <div id="warmup-list" class="warmup-list" style="display: none;">
@@ -197,7 +228,10 @@
                     <button id="btn-prev-exercise" class="btn-nav-exercise">◀ PREV EXERCISE</button>
                     <button id="btn-next-exercise" class="btn-nav-exercise">NEXT EXERCISE ▶</button>
                 </div>
-                <button id="btn-finish-workout" class="btn btn-secondary" style="margin-top: 14px; border-color: var(--accent-green); color: var(--accent-green);">
+                <button id="btn-add-exercise-to-workout" class="btn btn-secondary" style="margin-top: 14px;">
+                    + ADD EXERCISE TO THIS WORKOUT
+                </button>
+                <button id="btn-finish-workout" class="btn btn-secondary" style="margin-top: 4px; border-color: var(--accent-green); color: var(--accent-green);">
                     FINISH &amp; SAVE WORKOUT
                 </button>
             </section>
@@ -247,7 +281,7 @@
                     <div class="card">
                         <div class="card-title">
                             <span>SESSION LOGS</span>
-                            <span id="progress-list-count" class="text-muted" style="font-size: 13px; font-weight: 700;">0 Sessions</span>
+                            <span id="progress-list-count" class="text-muted" style="font-size: calc(13px * var(--ts, 1)); font-weight: 700;">0 Sessions</span>
                         </div>
                         <div id="progress-exercise-history-list" class="progress-simple-list">
                             <!-- Populated by JS -->
@@ -455,7 +489,7 @@
             <section id="view-history" class="view-section">
                 <div class="card-title" style="margin-bottom: 16px;">
                     <span>WORKOUT LOGS</span>
-                    <span id="history-total-count" class="text-muted" style="font-size: 14px; font-weight: 700;">0 Sessions</span>
+                    <span id="history-total-count" class="text-muted" style="font-size: calc(14px * var(--ts, 1)); font-weight: 700;">0 Sessions</span>
                 </div>
                 <div id="history-list" class="history-list">
                     <!-- Historical sessions list populated by JS -->
@@ -503,49 +537,34 @@
                 <p class="text-muted" style="margin-bottom: 16px;">Enter the exact working weight in kilograms.</p>
                 <div class="form-group">
                     <label class="form-label">Weight (KG)</label>
-                    <input type="number" id="input-direct-weight" step="0.5" class="form-input" style="font-size: 32px; text-align: center;">
+                    <input type="number" id="input-direct-weight" step="0.5" class="form-input" style="font-size: calc(32px * var(--ts, 1)); text-align: center;">
                 </div>
                 <button id="btn-save-direct-weight" class="btn btn-primary">SAVE WEIGHT</button>
                 <button class="btn btn-secondary" data-close="modal-edit-weight">CANCEL</button>
             </div>
         </div>
 
-        <!-- Exercise Substitute Modal -->
-        <div id="modal-substitute" class="modal-backdrop hidden">
-            <div class="modal-content">
-                <div class="modal-title">
-                    <span>SUBSTITUTE EXERCISE</span>
-                    <button class="btn-modal-close" data-close="modal-substitute">&times;</button>
-                </div>
-                <p class="text-muted" style="margin-bottom: 16px;">Choose an alternative exercise for this slot.</p>
-                <div id="substitute-options-list" style="display: flex; flex-direction: column; gap: 10px; margin-bottom: 16px;">
-                    <!-- Exercise choice buttons -->
-                </div>
-                <button class="btn btn-secondary" data-close="modal-substitute">CANCEL</button>
-            </div>
-        </div>
-
         <!-- Rest Timer Pop-up Modal -->
         <div id="modal-rest-timer" class="modal-backdrop hidden">
             <div class="modal-content" style="text-align: center; border-color: var(--accent-blue);">
-                <div class="modal-title" style="justify-content: center; font-size: 20px; color: var(--text-muted); margin-bottom: 8px;">
+                <div class="modal-title" style="justify-content: center; font-size: calc(20px * var(--ts, 1)); color: var(--text-muted); margin-bottom: 8px;">
                     <span>⏱️ REST INTERVAL</span>
                 </div>
-                <div id="modal-timer-next-preview" style="font-size: 16px; font-weight: 800; color: var(--accent-blue); margin-bottom: 12px;">
+                <div id="modal-timer-next-preview" style="font-size: calc(16px * var(--ts, 1)); font-weight: 800; color: var(--accent-blue); margin-bottom: 12px;">
                     Next: SQUAT &bull; Set 2 of 3 (100 KG)
                 </div>
-                <div id="modal-rest-timer-display" class="rest-timer-display" style="font-size: 68px; margin: 8px 0 16px; letter-spacing: 2px;">
+                <div id="modal-rest-timer-display" class="rest-timer-display" style="font-size: calc(68px * var(--ts, 1)); margin: 8px 0 16px; letter-spacing: 2px;">
                     03:00
                 </div>
                 <div class="rest-timer-controls" style="margin-bottom: 14px; gap: 10px;">
-                    <button id="btn-modal-timer-plus30" class="btn-timer-action" style="min-height: 52px; font-size: 16px;">
+                    <button id="btn-modal-timer-plus30" class="btn-timer-action" style="min-height: 52px; font-size: calc(16px * var(--ts, 1));">
                         +30 SECONDS
                     </button>
-                    <button id="btn-modal-timer-toggle" class="btn-timer-action text-blue" style="min-height: 52px; font-size: 16px;">
+                    <button id="btn-modal-timer-toggle" class="btn-timer-action text-blue" style="min-height: 52px; font-size: calc(16px * var(--ts, 1));">
                         PAUSE
                     </button>
                 </div>
-                <button id="btn-modal-timer-skip" class="btn btn-primary" style="min-height: 52px; font-size: 17px; margin-bottom: 0;">
+                <button id="btn-modal-timer-skip" class="btn btn-primary" style="min-height: 52px; font-size: calc(17px * var(--ts, 1)); margin-bottom: 0;">
                     SKIP REST
                 </button>
             </div>
@@ -558,12 +577,12 @@
                     <span>WORKOUT COMPLETE!</span>
                     <button class="btn-modal-close" data-close="modal-finish-summary">&times;</button>
                 </div>
-                <p class="text-green" style="font-size: 20px; font-weight: 800; margin-bottom: 16px;">
+                <p class="text-green" style="font-size: calc(20px * var(--ts, 1)); font-weight: 800; margin-bottom: 16px;">
                     Great effort! Session finished.
                 </p>
                 <div class="info-item" style="margin-bottom: 16px;">
                     <div class="info-label">Total Session Volume</div>
-                    <div id="summary-total-volume" class="info-val text-green" style="font-size: 32px;">0 KG</div>
+                    <div id="summary-total-volume" class="info-val text-green" style="font-size: calc(32px * var(--ts, 1));">0 KG</div>
                 </div>
                 <div id="summary-progression-notes" style="margin-bottom: 20px;">
                     <!-- Auto-progression notifications (e.g. Squat +2.5kg next session) -->
@@ -599,11 +618,20 @@
 
                 <!-- Accessibility Option -->
                 <div class="form-group">
-                    <label class="form-label">Accessibility Display</label>
-                    <button id="btn-toggle-large-text" class="btn btn-secondary" style="margin-bottom: 4px;">
-                        EXTRA LARGE TEXT: OFF
+                    <label class="form-label">Display</label>
+                    <button id="btn-settings-text-size" class="btn btn-secondary" data-open-text-size style="margin-bottom: 4px;">
+                        THEME: <span class="theme-label" style="margin: 0 10px 0 6px;">LIGHT</span> TEXT SIZE: <span class="text-size-label" style="margin-left: 6px;">100%</span>
                     </button>
-                    <span class="text-muted" style="font-size: 13px;">Increases font size and touch targets even further.</span>
+                    <span class="text-muted" style="font-size: calc(13px * var(--ts, 1));">Also available from the Aa button at the top of every screen.</span>
+                </div>
+
+                <!-- Routines & Exercise Library -->
+                <div class="form-group">
+                    <label class="form-label">Routines &amp; Exercises</label>
+                    <button id="btn-settings-library" class="btn btn-secondary" data-open-library style="margin-bottom: 4px;">
+                        ✏️ EDIT ROUTINES &amp; EXERCISES
+                    </button>
+                    <span class="text-muted" style="font-size: calc(13px * var(--ts, 1));">Create exercises, add demo GIFs and build your own routines.</span>
                 </div>
 
                 <!-- Rest Timer Setting -->
@@ -620,7 +648,7 @@
 
                 <!-- Weight Increments Configuration -->
                 <div class="card" style="margin-bottom: 18px; padding: 14px;">
-                    <div class="card-title" style="font-size: 16px;">PROGRESSION INCREMENTS (KG)</div>
+                    <div class="card-title" style="font-size: calc(16px * var(--ts, 1));">PROGRESSION INCREMENTS (KG)</div>
                     <div id="settings-increments-list" style="display: flex; flex-direction: column; gap: 10px;">
                         <!-- Increments inputs per exercise -->
                     </div>
@@ -628,30 +656,30 @@
 
                 <!-- Database Sync (Supabase) -->
                 <div class="card" style="margin-bottom: 18px; padding: 14px;">
-                    <div class="card-title" style="font-size: 16px;">DATABASE SYNC (SUPABASE)</div>
-                    <div style="font-size: 13px; font-weight: 700; color: var(--text-muted); margin-bottom: 6px;">App version: <span class="app-version-label">v3.9</span></div>
-                    <div id="settings-db-status" style="font-size: 13px; font-weight: 700; color: var(--text-muted); margin-bottom: 10px;">
+                    <div class="card-title" style="font-size: calc(16px * var(--ts, 1));">DATABASE SYNC (SUPABASE)</div>
+                    <div style="font-size: calc(13px * var(--ts, 1)); font-weight: 700; color: var(--text-muted); margin-bottom: 6px;">App version: <span class="app-version-label">v4.0</span></div>
+                    <div id="settings-db-status" style="font-size: calc(13px * var(--ts, 1)); font-weight: 700; color: var(--text-muted); margin-bottom: 10px;">
                         Checking database connection...
                     </div>
-                    <button id="btn-sync-db-now" class="btn btn-secondary" style="min-height: 44px; font-size: 14px; margin-bottom: 0;">
+                    <button id="btn-sync-db-now" class="btn btn-secondary" style="min-height: 44px; font-size: calc(14px * var(--ts, 1)); margin-bottom: 0;">
                         SYNC WITH DATABASE NOW
                     </button>
                 </div>
 
                 <!-- Backup & Restore -->
                 <div class="card" style="margin-bottom: 18px; padding: 14px;">
-                    <div class="card-title" style="font-size: 16px;">DATA BACKUP &amp; RESTORE</div>
-                    <button id="btn-export-backup" class="btn btn-secondary" style="min-height: 48px; font-size: 15px;">
+                    <div class="card-title" style="font-size: calc(16px * var(--ts, 1));">DATA BACKUP &amp; RESTORE</div>
+                    <button id="btn-export-backup" class="btn btn-secondary" style="min-height: 48px; font-size: calc(15px * var(--ts, 1));">
                         ⬇️ BACKUP DATA (DOWNLOAD JSON)
                     </button>
                     <input type="file" id="file-import-backup" accept=".json" style="display: none;">
-                    <button id="btn-trigger-import" class="btn btn-secondary" style="min-height: 48px; font-size: 15px; margin-bottom: 0;">
+                    <button id="btn-trigger-import" class="btn btn-secondary" style="min-height: 48px; font-size: calc(15px * var(--ts, 1)); margin-bottom: 0;">
                         ⬆️ RESTORE DATA (UPLOAD JSON)
                     </button>
                 </div>
 
                 <!-- Reset Data -->
-                <button id="btn-reset-data" class="btn btn-danger" style="min-height: 48px; font-size: 15px;">
+                <button id="btn-reset-data" class="btn btn-danger" style="min-height: 48px; font-size: calc(15px * var(--ts, 1));">
                     ⚠️ RESET ALL DATA TO DEFAULTS
                 </button>
 
@@ -688,6 +716,6 @@
     </div>
 
     <!-- Scripts -->
-    <script type="module" src="js/app.js?v=3.9"></script>
+    <script type="module" src="js/app.js?v=4.0"></script>
 </body>
 </html>

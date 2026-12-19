@@ -2,7 +2,9 @@
  * Starting Strength Tracker - Main Application Controller
  */
 
-import { store, DEFAULT_EXERCISES, WORKOUT_TEMPLATES } from './store.js';
+import { store, DEFAULT_EXERCISES, getIncrement } from './store.js';
+import { LibraryUI } from './library-ui.js';
+import { createMediaElement } from './media.js';
 import { playTimerCompleteBeep, playClickFeedback } from './audio.js';
 import {
     CurvedScaleDial,
@@ -25,9 +27,26 @@ import {
 } from './body-analytics.js';
 
 // App version shown in the header and Settings. Update with: node bump.cjs <version>
-export const APP_VERSION = '3.9';
+export const APP_VERSION = '4.0';
 
-const PROGRESS_EXERCISES = ['squat', 'bench_press', 'overhead_press', 'deadlift'];
+const CORE_PROGRESS_EXERCISES = ['squat', 'bench_press', 'overhead_press', 'deadlift'];
+
+function escapeHtml(str) {
+    return String(str ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+// Exercises in the current routines first, then anything else with logged history
+function getProgressExerciseIds() {
+    const ids = [];
+    const add = (id) => {
+        const ex = store.getExercise(id);
+        if (ex && !ex.archived && !ids.includes(id)) ids.push(id);
+    };
+    store.getRoutines().forEach(r => r.exercises.forEach(item => add(item.exerciseId)));
+    store.getSessions().forEach(sess => (sess.exercises || []).forEach(e => add(e.exerciseId)));
+    if (ids.length === 0) CORE_PROGRESS_EXERCISES.forEach(add);
+    return ids;
+}
 
 function getLocalDateKey(dateObj = new Date()) {
     const y = dateObj.getFullYear();
@@ -58,6 +77,8 @@ class App {
         this.bodyChartRotated = false;
         this._lastBodySeries = [];
         this._lastBodyInsights = null;
+
+        this.library = new LibraryUI(this);
 
         this.init();
     }
@@ -134,10 +155,26 @@ class App {
 
     applyAccessibilitySettings() {
         const settings = store.getSettings();
-        if (settings.extraLargeText) {
-            document.body.classList.add('accessibility-large');
+        document.body.classList.remove('accessibility-large');
+        const scale = Number(settings.textScale) || 1;
+        document.documentElement.style.setProperty('--ts', String(scale));
+        document.documentElement.classList.toggle('text-scaled-up', scale > 1.05);
+        document.documentElement.classList.toggle('text-scaled-big', scale >= 1.45);
+        const theme = settings.theme === 'dark' ? 'dark' : 'light';
+        document.documentElement.setAttribute('data-theme', theme);
+        const metaTheme = document.querySelector('meta[name="theme-color"]');
+        if (metaTheme) metaTheme.setAttribute('content', theme === 'dark' ? '#000000' : '#f4f6fa');
+        document.querySelectorAll('.theme-label').forEach(el => { el.textContent = theme === 'dark' ? 'DARK' : 'LIGHT'; });
+        const pctLabel = `${Math.round(scale * 100)}%`;
+        document.querySelectorAll('.text-size-label').forEach(el => { el.textContent = pctLabel; });
+    }
+
+    // Re-render whatever is on screen after routines / exercises change
+    refreshAfterLibraryChange() {
+        if (this.currentView === 'workout') {
+            this.renderWorkoutView();
         } else {
-            document.body.classList.remove('accessibility-large');
+            this.renderView(this.currentView);
         }
     }
 
@@ -172,15 +209,45 @@ class App {
             });
         });
 
-        // Home View Buttons
-        document.getElementById('btn-start-workout-a').addEventListener('click', () => {
-            playClickFeedback();
-            this.handleStartWorkout('A');
+        // Text size (header, available on every screen)
+        document.querySelectorAll('[data-open-text-size]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                playClickFeedback();
+                this.library.openTextSize();
+            });
         });
 
-        document.getElementById('btn-start-workout-b').addEventListener('click', () => {
+        // Routines & exercise library
+        document.querySelectorAll('[data-open-library]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                playClickFeedback();
+                this.library.openManager();
+            });
+        });
+
+        // Workout: exercise demo + add exercise
+        document.getElementById('btn-toggle-demo').addEventListener('click', () => {
             playClickFeedback();
-            this.handleStartWorkout('B');
+            store.setShowExerciseMedia(store.getSettings().showExerciseMedia === false);
+            this.renderWorkoutView();
+        });
+
+        document.getElementById('btn-edit-current-exercise').addEventListener('click', () => {
+            playClickFeedback();
+            const active = store.getActiveWorkout();
+            if (!active) return;
+            const currentEx = active.exercises[active.currentExerciseIndex];
+            if (currentEx) this.library.openExerciseEditor(currentEx.exerciseId);
+        });
+
+        document.getElementById('btn-add-warmup-set').addEventListener('click', () => this.addSet(true));
+        document.getElementById('btn-add-working-set').addEventListener('click', () => this.addSet(false));
+        document.getElementById('btn-remove-set').addEventListener('click', () => this.removeSelectedSet());
+        document.getElementById('btn-toggle-set-warmup').addEventListener('click', () => this.toggleSelectedSetWarmup());
+
+        document.getElementById('btn-add-exercise-to-workout').addEventListener('click', () => {
+            playClickFeedback();
+            this.library.openExercisePicker((exId) => this.addExerciseToWorkout(exId), { title: 'ADD TO THIS WORKOUT' });
         });
 
         // Active Workout View Buttons
@@ -273,13 +340,6 @@ class App {
         this.bindBodyEvents();
 
         // Settings Modal Events
-        document.getElementById('btn-toggle-large-text').addEventListener('click', () => {
-            const settings = store.getSettings();
-            const newVal = !settings.extraLargeText;
-            store.updateSettings({ extraLargeText: newVal });
-            this.applyAccessibilitySettings();
-            document.getElementById('btn-toggle-large-text').textContent = `EXTRA LARGE TEXT: ${newVal ? 'ON' : 'OFF'}`;
-        });
 
         document.getElementById('select-rest-duration').addEventListener('change', (e) => {
             const sec = parseInt(e.target.value, 10);
@@ -389,36 +449,44 @@ class App {
         const totalVolume = store.getTotalVolumeAllTime();
         const exercises = store.getExercises();
 
-        // Update Next badge & buttons
+        // Update Next badge & one start button per routine (recommended one highlighted)
         const nextBadge = document.getElementById('home-next-badge');
-        nextBadge.textContent = `NEXT: WORKOUT ${nextWorkout}`;
+        nextBadge.textContent = `NEXT: ${store.getRoutineName(nextWorkout).toUpperCase()}`;
 
-        const btnA = document.getElementById('btn-start-workout-a');
-        const btnB = document.getElementById('btn-start-workout-b');
-
-        if (nextWorkout === 'A') {
-            btnA.className = 'btn btn-huge-workout recommended';
-            btnB.className = 'btn btn-huge-workout standard';
-        } else {
-            btnA.className = 'btn btn-huge-workout standard';
-            btnB.className = 'btn btn-huge-workout recommended';
-        }
-
-        // Update Workout A & B button subtext with Mark Rippetoe's Starting Strength suggested weights
-        const formatTemplateSubtext = (type) => {
-            const tpl = WORKOUT_TEMPLATES[type];
-            return tpl.exercises.map(id => {
+        const formatRoutineSubtext = (routine) => {
+            const parts = routine.exercises.map(item => {
+                const id = item.exerciseId;
                 const ex = exercises[id] || DEFAULT_EXERCISES[id];
+                if (!ex) return null;
                 const sug = store.getSuggestedWeight(id);
                 const w = sug ? sug.suggestedWeight : ex.currentWeight;
                 const shortName = id === 'overhead_press' ? 'OHP' : id === 'bench_press' ? 'Bench' : ex.name;
-                return `${shortName} ${w}kg`;
-            }).join(' • ');
+                return Number(w) > 0 ? `${shortName} ${w}kg` : shortName;
+            }).filter(Boolean);
+            return parts.length ? parts.join(' • ') : 'No exercises yet – tap Edit Routines';
         };
-        const subA = document.getElementById('home-workout-a-subtext');
-        const subB = document.getElementById('home-workout-b-subtext');
-        if (subA) subA.textContent = formatTemplateSubtext('A');
-        if (subB) subB.textContent = formatTemplateSubtext('B');
+
+        const routineBox = document.getElementById('home-routine-buttons');
+        routineBox.innerHTML = '';
+        store.getRoutines().forEach(routine => {
+            const btn = document.createElement('button');
+            btn.className = `btn btn-huge-workout ${routine.id === nextWorkout ? 'recommended' : 'standard'}`;
+            const label = document.createElement('span');
+            label.textContent = `START ${routine.name.toUpperCase()}`;
+            const sub = document.createElement('span');
+            sub.className = 'workout-subtext';
+            sub.textContent = formatRoutineSubtext(routine);
+            btn.append(label, sub);
+            btn.addEventListener('click', () => {
+                playClickFeedback();
+                if (routine.exercises.length === 0) {
+                    this.library.openRoutineEditor(routine.id);
+                    return;
+                }
+                this.handleStartWorkout(routine.id);
+            });
+            routineBox.appendChild(btn);
+        });
 
         // Volume info
         document.getElementById('home-weekly-volume').textContent = `${weeklyVolume.toLocaleString()} KG`;
@@ -426,7 +494,7 @@ class App {
 
         // Last session info
         if (lastSession) {
-            document.getElementById('home-last-workout').textContent = `Workout ${lastSession.workoutType}`;
+            document.getElementById('home-last-workout').textContent = store.getRoutineName(lastSession.workoutType);
             const sDate = new Date(lastSession.date);
             document.getElementById('home-last-date').textContent = sDate.toLocaleDateString(undefined, {
                 weekday: 'short', month: 'short', day: 'numeric'
@@ -440,13 +508,14 @@ class App {
         const summaryList = document.getElementById('home-weights-summary');
         summaryList.innerHTML = '';
 
-        const ssLifts = ['squat', 'bench_press', 'overhead_press', 'deadlift'];
+        const ssLifts = getProgressExerciseIds();
         ssLifts.forEach(id => {
             const ex = exercises[id] || DEFAULT_EXERCISES[id];
+            if (!ex) return;
             const sug = store.getSuggestedWeight(id);
             const suggestedW = sug ? sug.suggestedWeight : ex.currentWeight;
             let tagHtml = '';
-            if (sug && sug.status === 'progress') {
+            if (sug && sug.status === 'progress' && sug.delta > 0) {
                 tagHtml = `<span class="ss-mini-tag progress">+${sug.delta} kg</span>`;
             } else if (sug && (sug.status === 'deload' || sug.status === 'layoff')) {
                 tagHtml = `<span class="ss-mini-tag deload">-10% reset</span>`;
@@ -456,10 +525,10 @@ class App {
             const row = document.createElement('div');
             row.className = 'history-ex-row';
             row.innerHTML = `
-                <span style="color: var(--text-white); font-weight: 800;">${ex.name}</span>
+                <span style="color: var(--text-white); font-weight: 800;">${escapeHtml(ex.name)}</span>
                 <span style="display: flex; align-items: center; gap: 6px;">
                     ${tagHtml}
-                    <span class="text-blue" style="font-size: 17px; font-weight: 900;">${suggestedW} KG</span>
+                    <span class="text-blue" style="font-size: calc(17px * var(--ts, 1)); font-weight: 900;">${suggestedW} KG</span>
                 </span>
             `;
             summaryList.appendChild(row);
@@ -470,7 +539,8 @@ class App {
         const active = store.getActiveWorkout();
         if (active && !active.isFinished) {
             if (active.workoutType !== type) {
-                if (!confirm(`You have an in-progress Workout ${active.workoutType}. Discard it and start Workout ${type}?`)) {
+                const activeName = active.workoutName || store.getRoutineName(active.workoutType);
+                if (!confirm(`You have an in-progress ${activeName}. Discard it and start ${store.getRoutineName(type)}?`)) {
                     this.renderView('workout');
                     return;
                 }
@@ -481,7 +551,12 @@ class App {
             }
         }
 
-        store.startWorkout(type);
+        try {
+            store.startWorkout(type);
+        } catch (err) {
+            this.showToast(err.message);
+            return;
+        }
         this.renderView('workout');
     }
 
@@ -494,7 +569,13 @@ class App {
         if (!active || active.isFinished) {
             // If no workout active, start the recommended one
             const nextType = store.getNextWorkoutType();
-            active = store.startWorkout(nextType);
+            try {
+                active = store.startWorkout(nextType);
+            } catch (err) {
+                this.showToast(err.message);
+                this.renderView('home');
+                return;
+            }
         }
 
         const currentEx = active.exercises[active.currentExerciseIndex];
@@ -503,23 +584,37 @@ class App {
         const currentSet = currentEx.sets[active.currentSetIndex] || currentEx.sets[0];
 
         // Update header & exercise counter
-        document.getElementById('active-workout-name').textContent = `WORKOUT ${active.workoutType}`;
+        document.getElementById('active-workout-name').textContent = (active.workoutName || store.getRoutineName(active.workoutType)).toUpperCase();
         document.getElementById('active-exercise-progress-text').textContent = 
             `Exercise ${active.currentExerciseIndex + 1} of ${active.exercises.length}`;
 
         // Dynamic Exercise Card Color Theme
         const cardEl = document.getElementById('active-exercise-card');
         if (cardEl) {
-            cardEl.className = `exercise-focus-card card-theme-${currentEx.exerciseId}`;
+            cardEl.className = 'exercise-focus-card';
         }
 
         // Exercise Name & Set Indicator
         document.getElementById('active-ex-name').textContent = currentEx.name;
-        document.getElementById('active-set-badge').textContent = 
-            `SET ${active.currentSetIndex + 1} OF ${currentEx.sets.length}`;
+        this.renderExerciseDemo(currentEx);
+        const workingCount = currentEx.sets.filter(s => !s.isWarmup).length;
+        const doneCount = currentEx.sets.filter(s => s.completed).length;
+        document.getElementById('active-set-badge').textContent =
+            `${doneCount} OF ${currentEx.sets.length} SETS DONE`;
+        this.renderExerciseStrip(active);
+
+        // Selected set editor title & actions
+        const setLabel = currentSet.isWarmup ? `WARM-UP ${currentSet.setNumber}` : `SET ${currentSet.setNumber} OF ${workingCount}`;
+        document.getElementById('active-set-editor-title').textContent = currentSet.completed ? `${setLabel} • LOGGED` : setLabel;
+        const toggleWarmBtn = document.getElementById('btn-toggle-set-warmup');
+        toggleWarmBtn.textContent = currentSet.isWarmup ? 'MAKE WORKING SET' : 'MAKE WARM-UP';
+        toggleWarmBtn.style.display = (!currentSet.isWarmup && workingCount <= 1) ? 'none' : '';
+        document.getElementById('btn-remove-set').style.display = currentEx.sets.length > 1 ? '' : 'none';
+        const editorEl = document.querySelector('.set-editor');
+        if (editorEl) editorEl.classList.toggle('is-warmup', Boolean(currentSet.isWarmup));
 
         // Giant Weight Display
-        const weight = currentSet.weight || currentEx.weight;
+        const weight = (currentSet.weight !== undefined && currentSet.weight !== null) ? Number(currentSet.weight) : Number(currentEx.weight);
         document.getElementById('active-weight-num').textContent = Number(weight).toFixed(weight % 1 === 0 ? 0 : 1);
 
         // Starting Strength Suggested Weight Banner (Mark Rippetoe NLP)
@@ -535,35 +630,42 @@ class App {
         const btnApplySuggested = document.getElementById('btn-apply-suggested');
         const suggestedBannerEl = document.getElementById('active-suggested-banner');
 
-        if (suggestedLabelEl) {
+        const startsFromLast = currentEx.startMode === 'last' && store.getLastExercisePerformance(currentEx.exerciseId);
+        if (startsFromLast) {
+            suggestedLabelEl.textContent = '↺ STARTING FROM LAST SESSION';
+            suggestedReasonEl.textContent = currentEx.suggestionReason || '';
+            suggestedBannerEl.className = 'suggested-weight-banner status-last';
+            btnApplySuggested.style.display = 'none';
+        } else if (suggestedLabelEl) {
             const badgePrefix = suggestionStatus === 'deload' || suggestionStatus === 'layoff'
                 ? '⚠️ SS SUGGESTED'
                 : suggestionStatus === 'repeat'
                     ? '🔁 SS SUGGESTED'
                     : '💡 SS SUGGESTED';
-            suggestedLabelEl.textContent = `${badgePrefix}: ${suggestedW} KG`;
+            const isCustomEx = Boolean((store.getExercise(currentEx.exerciseId) || {}).custom);
+            suggestedLabelEl.textContent = `${isCustomEx ? badgePrefix.replace('SS ', '') : badgePrefix}: ${suggestedW} KG`;
         }
-        if (suggestedReasonEl) {
+        if (!startsFromLast && suggestedReasonEl) {
             suggestedReasonEl.textContent = suggestionReason || (liveSuggestion ? liveSuggestion.rippetoeTip : '');
         }
-        if (suggestedBannerEl) {
+        if (!startsFromLast && suggestedBannerEl) {
             suggestedBannerEl.className = `suggested-weight-banner status-${suggestionStatus}`;
         }
-        if (btnApplySuggested) {
-            const differs = Math.abs(Number(weight) - suggestedW) > 0.01;
+        if (!startsFromLast && btnApplySuggested) {
+            const differs = !currentSet.isWarmup && Math.abs(Number(weight) - suggestedW) > 0.01;
             btnApplySuggested.style.display = differs ? 'inline-flex' : 'none';
             btnApplySuggested.textContent = `USE ${suggestedW} KG`;
         }
 
         // Target Reps & Stepper Value
-        document.getElementById('active-target-reps-text').textContent = 
-            `Prescribed: ${currentSet.targetReps} reps`;
+        document.getElementById('active-target-reps-text').textContent =
+            `Target: ${currentSet.targetReps} reps`;
         document.getElementById('active-rep-val').textContent = currentSet.actualReps || currentSet.targetReps;
 
         // Complete Set Button text (clean & single-line)
         const btnComplete = document.getElementById('btn-complete-set');
         if (btnComplete) {
-            btnComplete.innerHTML = `✓ COMPLETE SET`;
+            btnComplete.textContent = this.getLogButtonLabel(currentSet);
         }
 
         // Render Sets Matrix
@@ -573,9 +675,9 @@ class App {
         const lastPerf = store.getLastExercisePerformance(currentEx.exerciseId);
         const prevBox = document.getElementById('active-prev-performance');
         if (lastPerf) {
-            const repsStr = lastPerf.sets.map(s => s.actualReps).join(' - ');
+            const repsStr = lastPerf.sets.map(s => `${s.isWarmup ? 'W ' : ''}${s.weight}×${s.actualReps}`).join(', ');
             const dateStr = new Date(lastPerf.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-            prevBox.innerHTML = `<strong>${lastPerf.weight} KG</strong> &bull; Reps: [${repsStr}] &bull; <span class="${lastPerf.completedSuccessfully ? 'text-green' : 'text-amber'}">${lastPerf.completedSuccessfully ? 'Success' : 'Missed reps'}</span> (${dateStr})`;
+            prevBox.innerHTML = `${escapeHtml(repsStr)} &bull; <span class="${lastPerf.completedSuccessfully ? 'text-green' : 'text-amber'}">${lastPerf.completedSuccessfully ? 'Success' : 'Missed reps'}</span> (${dateStr})`;
         } else {
             prevBox.textContent = 'First recorded session for this exercise';
         }
@@ -602,33 +704,193 @@ class App {
         }
     }
 
+    // Demo GIF/video and form notes for the current exercise
+    renderExerciseDemo(currentEx) {
+        const wrap = document.getElementById('active-ex-demo');
+        const toggleBtn = document.getElementById('btn-toggle-demo');
+        if (!wrap) return;
+        wrap.innerHTML = '';
+        const exDef = store.getExercise(currentEx.exerciseId) || {};
+        const show = store.getSettings().showExerciseMedia !== false;
+        const hasMedia = Boolean(exDef.mediaUrl);
+        const hasNotes = Boolean(exDef.notes && exDef.notes.trim());
+
+        if (toggleBtn) {
+            toggleBtn.style.display = hasMedia ? 'inline-flex' : 'none';
+            toggleBtn.textContent = show ? 'HIDE DEMO' : 'SHOW DEMO';
+        }
+
+        if (hasMedia && show) {
+            const media = createMediaElement(exDef, 'active-demo-media');
+            const frame = document.createElement('button');
+            frame.className = 'active-demo-frame';
+            frame.setAttribute('aria-label', `Enlarge ${exDef.name} demo`);
+            frame.appendChild(media);
+            const hint = document.createElement('span');
+            hint.className = 'active-demo-hint';
+            hint.textContent = '⤢ TAP TO ENLARGE';
+            frame.appendChild(hint);
+            frame.addEventListener('click', () => {
+                playClickFeedback();
+                this.library.openMediaViewer(exDef);
+            });
+            wrap.appendChild(frame);
+        }
+        if (hasNotes) {
+            const notes = document.createElement('div');
+            notes.className = 'active-demo-notes';
+            notes.textContent = exDef.notes;
+            wrap.appendChild(notes);
+        }
+        wrap.style.display = (hasMedia && show) || hasNotes ? 'block' : 'none';
+    }
+
+    addExerciseToWorkout(exId) {
+        const active = store.getActiveWorkout();
+        if (!active) return;
+        const ex = store.getExercise(exId);
+        if (!ex) return;
+        active.exercises.push(store.buildWorkoutExercise(exId, ex.defaultSets, ex.defaultReps));
+        active.currentExerciseIndex = active.exercises.length - 1;
+        active.currentSetIndex = 0;
+        store.saveActiveWorkout();
+        this.renderWorkoutView();
+        this.showToast(`Added ${ex.name}`);
+    }
+
+    getLogButtonLabel(set) {
+        if (!set) return '✓ LOG SET';
+        if (set.completed) return '✓ UPDATE THIS SET';
+        return set.isWarmup ? `✓ LOG WARM-UP ${set.setNumber}` : `✓ LOG SET ${set.setNumber}`;
+    }
+
+    // Set table: one row per set with last session's numbers alongside
     renderSetsMatrix(currentEx, activeSetIndex) {
-        const matrixContainer = document.getElementById('active-sets-matrix');
-        matrixContainer.innerHTML = '';
+        const body = document.getElementById('active-sets-matrix');
+        body.innerHTML = '';
+        const fmt = (n) => {
+            const v = Number(n) || 0;
+            return v % 1 === 0 ? String(v) : v.toFixed(1);
+        };
 
         currentEx.sets.forEach((set, idx) => {
-            const chip = document.createElement('div');
-            let statusClass = '';
-            if (set.completed) {
-                statusClass = 'completed';
-            } else if (idx === activeSetIndex) {
-                statusClass = 'active';
-            }
-            chip.className = `matrix-set-chip ${statusClass}`;
-            chip.innerHTML = `
-                <div class="matrix-set-num">SET ${idx + 1}</div>
-                <div class="matrix-set-val">${set.completed ? '✓ ' + set.actualReps : set.targetReps}</div>
-            `;
-            // Clicking a set chip allows switching directly to inspect or edit that set
-            chip.addEventListener('click', () => {
+            const prev = store.getPreviousSet(currentEx.exerciseId, set, currentEx.sets);
+            const row = document.createElement('button');
+            row.type = 'button';
+            row.className = 'set-row'
+                + (set.isWarmup ? ' warmup' : '')
+                + (set.completed ? ' done' : '')
+                + (idx === activeSetIndex ? ' selected' : '');
+            row.setAttribute('role', 'row');
+            row.setAttribute('aria-label', `${set.isWarmup ? 'Warm-up' : 'Set'} ${set.setNumber}${set.completed ? ', logged' : ''}`);
+
+            const cell = (cls, text) => {
+                const el = document.createElement('span');
+                el.className = cls;
+                el.setAttribute('role', 'cell');
+                el.textContent = text;
+                return el;
+            };
+            const shownReps = set.completed ? set.actualReps : set.targetReps;
+            row.append(
+                cell('set-col-num', set.isWarmup ? `W${set.setNumber}` : String(set.setNumber)),
+                cell('set-col-prev', prev ? `${fmt(prev.weight)} × ${prev.actualReps}` : '–'),
+                cell('set-col-kg', fmt(set.weight)),
+                cell('set-col-reps', String(shownReps)),
+                cell('set-col-check', set.completed ? '✓' : '')
+            );
+            row.addEventListener('click', () => {
                 const active = store.getActiveWorkout();
                 active.currentSetIndex = idx;
                 store.saveActiveWorkout();
                 playClickFeedback();
                 this.renderWorkoutView();
             });
-            matrixContainer.appendChild(chip);
+            body.appendChild(row);
         });
+    }
+
+    // Every exercise of the workout as a chip with its progress; tap to jump
+    renderExerciseStrip(active) {
+        const strip = document.getElementById('workout-ex-strip');
+        if (!strip) return;
+        strip.innerHTML = '';
+        let activeChip = null;
+        active.exercises.forEach((ex, idx) => {
+            const done = ex.sets.filter(s => s.completed).length;
+            const total = ex.sets.length;
+            const chip = document.createElement('button');
+            chip.type = 'button';
+            chip.className = 'wk-chip'
+                + (idx === active.currentExerciseIndex ? ' current' : '')
+                + (done === total && total > 0 ? ' complete' : '');
+            const name = document.createElement('span');
+            name.className = 'wk-chip-name';
+            name.textContent = ex.name;
+            const count = document.createElement('span');
+            count.className = 'wk-chip-count';
+            count.textContent = done === total && total > 0 ? '✓ done' : `${done}/${total}`;
+            chip.append(name, count);
+            chip.addEventListener('click', () => {
+                playClickFeedback();
+                this.jumpToExercise(idx);
+            });
+            strip.appendChild(chip);
+            if (idx === active.currentExerciseIndex) activeChip = chip;
+        });
+        if (activeChip && typeof activeChip.scrollIntoView === 'function') {
+            try { activeChip.scrollIntoView({ inline: 'center', block: 'nearest' }); } catch (_) {}
+        }
+    }
+
+    jumpToExercise(idx) {
+        const active = store.getActiveWorkout();
+        if (!active || !active.exercises[idx]) return;
+        active.currentExerciseIndex = idx;
+        const firstOpen = active.exercises[idx].sets.findIndex(s => !s.completed);
+        active.currentSetIndex = firstOpen >= 0 ? firstOpen : 0;
+        store.saveActiveWorkout();
+        this.renderWorkoutView();
+    }
+
+    addSet(isWarmup) {
+        playClickFeedback();
+        const set = store.addSetToCurrentExercise(isWarmup);
+        if (set) {
+            this.renderWorkoutView();
+            this.showToast(isWarmup ? `Added warm-up ${set.setNumber}` : `Added set ${set.setNumber}`);
+        }
+    }
+
+    removeSelectedSet() {
+        const active = store.getActiveWorkout();
+        if (!active) return;
+        const ex = active.exercises[active.currentExerciseIndex];
+        const set = ex && ex.sets[active.currentSetIndex];
+        if (!set) return;
+        const label = set.isWarmup ? `warm-up ${set.setNumber}` : `set ${set.setNumber}`;
+        if (set.completed && !confirm(`Remove ${label}? It has already been logged.`)) return;
+        try {
+            store.removeSetFromCurrentExercise(active.currentSetIndex);
+        } catch (err) {
+            this.showToast(err.message);
+            return;
+        }
+        this.renderWorkoutView();
+        this.showToast(`Removed ${label}`);
+    }
+
+    toggleSelectedSetWarmup() {
+        playClickFeedback();
+        const active = store.getActiveWorkout();
+        if (!active) return;
+        try {
+            store.toggleWarmupForSet(active.currentSetIndex);
+        } catch (err) {
+            this.showToast(err.message);
+            return;
+        }
+        this.renderWorkoutView();
     }
 
     adjustWeight(delta) {
@@ -638,7 +900,7 @@ class App {
 
         const currentEx = active.exercises[active.currentExerciseIndex];
         const currentSet = currentEx.sets[active.currentSetIndex];
-        const currentWeight = Number(currentSet.weight || currentEx.weight);
+        const currentWeight = Number(currentSet && currentSet.weight !== undefined ? currentSet.weight : currentEx.weight);
         const newWeight = Math.max(0, currentWeight + delta);
 
         store.updateExerciseWeight(newWeight);
@@ -650,7 +912,7 @@ class App {
         if (!active) return;
         const currentEx = active.exercises[active.currentExerciseIndex];
         const currentSet = currentEx.sets[active.currentSetIndex];
-        const weight = currentSet.weight || currentEx.weight;
+        const weight = currentSet && currentSet.weight !== undefined ? currentSet.weight : currentEx.weight;
 
         document.getElementById('input-direct-weight').value = weight;
         this.openModal('modal-edit-weight');
@@ -711,14 +973,17 @@ class App {
             const result = store.recordCurrentSet(repVal, weightVal);
             if (!result) return;
 
-            // Visual feedback flash on button
+            // Show the logged row straight away, then flash the button
+            this.renderWorkoutView();
             const btnComplete = document.getElementById('btn-complete-set');
             if (btnComplete) {
                 btnComplete.classList.add('just-saved');
-                btnComplete.innerHTML = `✓ SAVED!`;
+                btnComplete.textContent = '✓ SAVED!';
                 setTimeout(() => {
                     btnComplete.classList.remove('just-saved');
-                    btnComplete.innerHTML = `✓ COMPLETE SET`;
+                    const a = store.getActiveWorkout();
+                    const ex = a && a.exercises[a.currentExerciseIndex];
+                    btnComplete.textContent = this.getLogButtonLabel(ex && ex.sets[a.currentSetIndex]);
                 }, 500);
             }
 
@@ -744,21 +1009,22 @@ class App {
         if (!active) return;
 
         const currentEx = active.exercises[active.currentExerciseIndex];
-        const nextSetNum = active.currentSetIndex + 1;
-        const totalSets = currentEx.sets.length;
-        const weight = currentEx.weight;
+        const nextSet = currentEx.sets[active.currentSetIndex] || currentEx.sets[0];
+        const workingCount = currentEx.sets.filter(s => !s.isWarmup).length;
+        const nextLabel = nextSet.isWarmup ? `Warm-up ${nextSet.setNumber}` : `Set ${nextSet.setNumber} of ${workingCount}`;
 
         // Preview next set
         const previewEl = document.getElementById('modal-timer-next-preview');
         if (previewEl) {
-            previewEl.textContent = `Next: ${currentEx.name.toUpperCase()} • Set ${nextSetNum} of ${totalSets} (${weight} KG)`;
+            previewEl.textContent = `Next: ${currentEx.name.toUpperCase()} • ${nextLabel} (${nextSet.weight} KG × ${nextSet.targetReps})`;
         }
 
         // Open Rest Timer Modal
         this.openModal('modal-rest-timer');
 
-        // Start countdown
-        this.startRestTimer();
+        // Start countdown (warm-ups only need a short breather)
+        const restSeconds = store.getSettings().restTimerSeconds || 180;
+        this.startRestTimer(result && result.completedWarmup ? Math.min(60, restSeconds) : restSeconds);
     }
 
     navigateExercise(direction) {
@@ -767,74 +1033,26 @@ class App {
 
         const newIndex = active.currentExerciseIndex + direction;
         if (newIndex >= 0 && newIndex < active.exercises.length) {
-            active.currentExerciseIndex = newIndex;
-            active.currentSetIndex = 0;
-            store.saveActiveWorkout();
-            this.renderWorkoutView();
+            this.jumpToExercise(newIndex);
         }
     }
 
     openSubstituteModal() {
         const active = store.getActiveWorkout();
         if (!active) return;
-
         const currentEx = active.exercises[active.currentExerciseIndex];
-        const list = document.getElementById('substitute-options-list');
-        list.innerHTML = '';
-
-        const allExercises = store.getExercises();
-        Object.values(allExercises).forEach(ex => {
-            if (ex.id !== currentEx.exerciseId) {
-                const btn = document.createElement('button');
-                btn.className = 'btn btn-secondary';
-                const sug = store.getSuggestedWeight(ex.id);
-                btn.textContent = `Replace with ${ex.name} (${sug ? sug.suggestedWeight : ex.currentWeight} KG)`;
-                btn.addEventListener('click', () => {
-                    this.substituteExercise(ex.id);
-                    this.closeModal('modal-substitute');
-                });
-                list.appendChild(btn);
-            }
+        this.library.openExercisePicker((exId) => this.substituteExercise(exId), {
+            title: 'SWAP EXERCISE',
+            excludeIds: currentEx ? [currentEx.exerciseId] : []
         });
-
-        this.openModal('modal-substitute');
     }
 
     substituteExercise(newExId) {
         const active = store.getActiveWorkout();
         if (!active) return;
-
         const newExDef = store.getExercise(newExId) || DEFAULT_EXERCISES[newExId];
-        const suggestion = store.getSuggestedWeight(newExId);
-        const targetWeight = suggestion ? suggestion.suggestedWeight : newExDef.currentWeight;
-
-        const sets = [];
-        for (let i = 0; i < newExDef.defaultSets; i++) {
-            sets.push({
-                setNumber: i + 1,
-                targetReps: newExDef.defaultReps,
-                actualReps: newExDef.defaultReps,
-                weight: targetWeight,
-                completed: false,
-                isWarmup: false
-            });
-        }
-
-        active.exercises[active.currentExerciseIndex] = {
-            exerciseId: newExId,
-            name: newExDef.name,
-            weight: targetWeight,
-            suggestedWeight: targetWeight,
-            suggestionStatus: suggestion ? suggestion.status : 'first',
-            suggestionBadge: suggestion ? suggestion.badgeText : 'SS WEIGHT',
-            suggestionReason: suggestion ? suggestion.reason : '',
-            rippetoeTip: suggestion ? suggestion.rippetoeTip : '',
-            targetSets: newExDef.defaultSets,
-            targetReps: newExDef.defaultReps,
-            sets: sets,
-            completedSuccessfully: false
-        };
-
+        if (!newExDef) return;
+        active.exercises[active.currentExerciseIndex] = store.buildWorkoutExercise(newExId, newExDef.defaultSets, newExDef.defaultReps);
         active.currentSetIndex = 0;
         store.saveActiveWorkout();
         this.renderWorkoutView();
@@ -919,10 +1137,10 @@ class App {
     // REST TIMER LOGIC & AUTOMATIC ADVANCE MODAL
     // =========================================================================
 
-    startRestTimer() {
+    startRestTimer(seconds) {
         this.stopRestTimer();
         const settings = store.getSettings();
-        this.timerRemaining = settings.restTimerSeconds || 180;
+        this.timerRemaining = seconds || settings.restTimerSeconds || 180;
         this.timerRunning = true;
         this.updateTimerDisplay();
 
@@ -989,11 +1207,9 @@ class App {
         if (!active) return;
         const currentEx = active.exercises[active.currentExerciseIndex];
         if (!currentEx) return;
-        const nextSetNum = active.currentSetIndex + 1;
         const currentSet = currentEx.sets[active.currentSetIndex] || currentEx.sets[0];
-        const weight = currentSet ? (currentSet.weight || currentEx.weight) : currentEx.weight;
-
-        this.showToast(`Ready: ${currentEx.name.toUpperCase()} • Set ${nextSetNum}/${currentEx.sets.length} (${weight} KG)`);
+        const label = currentSet.isWarmup ? `Warm-up ${currentSet.setNumber}` : `Set ${currentSet.setNumber}`;
+        this.showToast(`Ready: ${currentEx.name.toUpperCase()} • ${label} (${currentSet.weight} KG)`);
     }
 
     stopRestTimer() {
@@ -1037,7 +1253,7 @@ class App {
             const exDef = store.getExercise(ex.exerciseId) || DEFAULT_EXERCISES[ex.exerciseId];
             const workingSets = ex.sets.filter(s => !s.isWarmup);
             const success = workingSets.every(s => s.completed && s.actualReps >= s.targetReps);
-            const inc = exDef.increment || 2.5;
+            const inc = getIncrement(exDef);
 
             const card = document.createElement('div');
             card.style.background = 'var(--bg-input)';
@@ -1045,18 +1261,27 @@ class App {
             card.style.borderRadius = '8px';
             card.style.marginBottom = '8px';
 
-            if (success) {
-                const nextW = (Number(ex.weight) || exDef.currentWeight) + inc;
+            if (store.getStartMode(exDef) === 'last') {
+                const done = workingSets.filter(st => st.completed).map(st => `${st.weight}×${st.actualReps}`).join(', ');
                 card.innerHTML = `
-                    <div style="font-weight: 800; color: var(--text-white);">${ex.name}</div>
-                    <div style="font-size: 14px; font-weight: 700; color: var(--accent-green);">
-                        ✓ All sets complete! Suggested next weight: ${nextW} KG (+${inc} KG)
+                    <div style="font-weight: 800; color: var(--text-white);">${escapeHtml(ex.name)}</div>
+                    <div style="font-size: calc(14px * var(--ts, 1)); font-weight: 700; color: var(--accent-blue);">
+                        ↺ Next time starts from today: ${escapeHtml(done || 'no sets logged')}
+                    </div>
+                `;
+            } else if (success) {
+                const nextW = Number(((Number(ex.weight) || exDef.currentWeight) + inc).toFixed(2));
+                const nextText = inc > 0 ? `Suggested next weight: ${nextW} KG (+${inc} KG)` : `Next time: ${nextW} KG`;
+                card.innerHTML = `
+                    <div style="font-weight: 800; color: var(--text-white);">${escapeHtml(ex.name)}</div>
+                    <div style="font-size: calc(14px * var(--ts, 1)); font-weight: 700; color: var(--accent-green);">
+                        ✓ All sets complete! ${nextText}
                     </div>
                 `;
             } else {
                 card.innerHTML = `
-                    <div style="font-weight: 800; color: var(--text-white);">${ex.name}</div>
-                    <div style="font-size: 14px; font-weight: 700; color: var(--accent-amber);">
+                    <div style="font-weight: 800; color: var(--text-white);">${escapeHtml(ex.name)}</div>
+                    <div style="font-size: calc(14px * var(--ts, 1)); font-weight: 700; color: var(--accent-amber);">
                         ⚠️ Target reps missed. Repeat ${ex.weight} KG next session.
                     </div>
                 `;
@@ -1131,6 +1356,7 @@ class App {
     }
 
     stepProgressExercise(direction) {
+        const PROGRESS_EXERCISES = getProgressExerciseIds();
         const currentIdx = PROGRESS_EXERCISES.indexOf(this.selectedProgressExercise);
         const safeIdx = currentIdx >= 0 ? currentIdx : 0;
         const nextIdx = (safeIdx + direction + PROGRESS_EXERCISES.length) % PROGRESS_EXERCISES.length;
@@ -1140,6 +1366,7 @@ class App {
     }
 
     renderProgressView(slideAnimClass = '') {
+        const PROGRESS_EXERCISES = getProgressExerciseIds();
         if (!PROGRESS_EXERCISES.includes(this.selectedProgressExercise)) {
             this.selectedProgressExercise = PROGRESS_EXERCISES[0];
         }
@@ -1184,7 +1411,7 @@ class App {
         const stats = store.getExerciseStats(this.selectedProgressExercise);
         document.getElementById('progress-ex-name').textContent = `${stats.name.toUpperCase()} PROGRESS`;
         const exDef = store.getExercise(this.selectedProgressExercise) || DEFAULT_EXERCISES[this.selectedProgressExercise];
-        document.getElementById('progress-ex-increment').textContent = `+${exDef.increment} KG / SESSION`;
+        document.getElementById('progress-ex-increment').textContent = `+${getIncrement(exDef)} KG / SESSION`;
 
         document.getElementById('progress-curr-weight').textContent = `${stats.currentWeight} KG`;
         document.getElementById('progress-start-weight').textContent = `${stats.startingWeight} KG`;
@@ -1207,8 +1434,8 @@ class App {
         if (!history || history.length === 0) {
             container.innerHTML = `
                 <div class="empty-state" style="padding: 24px 12px;">
-                    <div class="empty-state-icon" style="font-size: 36px; margin-bottom: 8px;">📋</div>
-                    <div class="empty-state-text" style="font-size: 15px;">No recorded sessions for ${stats.name} yet. Complete a workout to log history.</div>
+                    <div class="empty-state-icon" style="font-size: calc(36px * var(--ts, 1)); margin-bottom: 8px;">📋</div>
+                    <div class="empty-state-text" style="font-size: calc(15px * var(--ts, 1));">No recorded sessions for ${escapeHtml(stats.name)} yet. Complete a workout to log history.</div>
                 </div>
             `;
             return;
@@ -2004,8 +2231,8 @@ class App {
             if (countEl) countEl.textContent = '0 Entries';
             container.innerHTML = `
                 <div class="empty-state" style="padding: 24px 12px;">
-                    <div class="empty-state-icon" style="font-size: 34px; margin-bottom: 8px;">⚖️</div>
-                    <div class="empty-state-text" style="font-size: 14px;">No body logs yet. Switch to Log &amp; Dial to record your first entry.</div>
+                    <div class="empty-state-icon" style="font-size: calc(34px * var(--ts, 1)); margin-bottom: 8px;">⚖️</div>
+                    <div class="empty-state-text" style="font-size: calc(14px * var(--ts, 1));">No body logs yet. Switch to Log &amp; Dial to record your first entry.</div>
                 </div>
             `;
             return;
@@ -2095,7 +2322,7 @@ class App {
         if (series.length === 0) {
             container.innerHTML = `
                 <div class="empty-state" style="padding: 20px 12px;">
-                    <div class="empty-state-text" style="font-size: 14px;">No ${meta.label.toLowerCase()} logs recorded yet.</div>
+                    <div class="empty-state-text" style="font-size: calc(14px * var(--ts, 1));">No ${meta.label.toLowerCase()} logs recorded yet.</div>
                 </div>
             `;
             return;
@@ -2206,10 +2433,10 @@ class App {
 
             let exercisesSummaryHtml = '';
             session.exercises.forEach(ex => {
-                const repsStr = ex.sets.map(s => s.actualReps).join(' - ');
+                const repsStr = ex.sets.filter(s => !s.isWarmup).map(s => s.actualReps).join(' - ');
                 exercisesSummaryHtml += `
                     <div class="history-ex-row">
-                        <span style="color: var(--text-white);">${ex.name}</span>
+                        <span style="color: var(--text-white);">${escapeHtml(ex.name)}</span>
                         <span style="color: var(--accent-blue); font-weight: 800;">${ex.weight} KG &bull; [${repsStr}]</span>
                     </div>
                 `;
@@ -2217,7 +2444,7 @@ class App {
 
             card.innerHTML = `
                 <div class="history-card-header">
-                    <div class="history-workout-title">WORKOUT ${session.workoutType}</div>
+                    <div class="history-workout-title">${escapeHtml(store.getRoutineName(session.workoutType).toUpperCase())}</div>
                     <div class="history-workout-date">${dateFormatted}</div>
                 </div>
                 <div class="history-exercises-summary">
@@ -2225,7 +2452,7 @@ class App {
                 </div>
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 8px;">
                     <span class="history-volume-badge">Volume: ${vol.toLocaleString()} KG</span>
-                    <span style="color: var(--text-muted); font-size: 13px; font-weight: 700;">Tap to view &bull;</span>
+                    <span style="color: var(--text-muted); font-size: calc(13px * var(--ts, 1)); font-weight: 700;">Tap to view &bull;</span>
                 </div>
             `;
 
@@ -2242,7 +2469,7 @@ class App {
         const session = store.getSessionById(sessionId);
         if (!session) return;
 
-        document.getElementById('detail-session-title').textContent = `WORKOUT ${session.workoutType}`;
+        document.getElementById('detail-session-title').textContent = store.getRoutineName(session.workoutType).toUpperCase();
         const sDate = new Date(session.date);
         document.getElementById('detail-session-date').textContent = sDate.toLocaleString(undefined, {
             weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit'
@@ -2261,9 +2488,9 @@ class App {
             let setsRowsHtml = '';
             ex.sets.forEach((set, sIdx) => {
                 setsRowsHtml += `
-                    <div style="display: flex; justify-content: space-between; font-size: 14px; margin-top: 4px;">
-                        <span style="color: var(--text-muted);">Set ${sIdx + 1}</span>
-                        <span style="font-weight: 800; color: ${set.actualReps >= set.targetReps ? 'var(--accent-green)' : 'var(--accent-amber)'};">
+                    <div style="display: flex; justify-content: space-between; font-size: calc(14px * var(--ts, 1)); margin-top: 4px;">
+                        <span style="color: var(--text-muted);">${set.isWarmup ? `Warm-up ${set.setNumber || ''}` : `Set ${set.setNumber || sIdx + 1}`}</span>
+                        <span style="font-weight: 800; color: ${set.isWarmup ? 'var(--text-muted)' : (set.actualReps >= set.targetReps ? 'var(--accent-green)' : 'var(--accent-amber)')};">
                             ${set.weight} KG × ${set.actualReps} reps
                         </span>
                     </div>
@@ -2272,8 +2499,8 @@ class App {
 
             exBox.innerHTML = `
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-                    <span style="font-size: 17px; font-weight: 900; color: var(--text-white);">${ex.name}</span>
-                    <span style="font-size: 15px; font-weight: 800; color: var(--accent-blue);">${ex.weight} KG</span>
+                    <span style="font-size: calc(17px * var(--ts, 1)); font-weight: 900; color: var(--text-white);">${escapeHtml(ex.name)}</span>
+                    <span style="font-size: calc(15px * var(--ts, 1)); font-weight: 800; color: var(--accent-blue);">${ex.weight} KG</span>
                 </div>
                 ${setsRowsHtml}
             `;
@@ -2299,8 +2526,7 @@ class App {
 
     openSettingsModal() {
         const settings = store.getSettings();
-        document.getElementById('btn-toggle-large-text').textContent = 
-            `EXTRA LARGE TEXT: ${settings.extraLargeText ? 'ON' : 'OFF'}`;
+        this.applyAccessibilitySettings();
 
         const selectRest = document.getElementById('select-rest-duration');
         selectRest.value = String(settings.restTimerSeconds || 180);
@@ -2310,24 +2536,24 @@ class App {
         incList.innerHTML = '';
 
         const exercises = store.getExercises();
-        Object.values(exercises).forEach(ex => {
+        Object.values(exercises).filter(ex => !ex.archived).forEach(ex => {
             const row = document.createElement('div');
             row.style.display = 'flex';
             row.style.justifyContent = 'space-between';
             row.style.alignItems = 'center';
             row.innerHTML = `
-                <span style="font-weight: 800; font-size: 15px; color: var(--text-white);">${ex.name}</span>
+                <span style="font-weight: 800; font-size: calc(15px * var(--ts, 1)); color: var(--text-white);">${escapeHtml(ex.name)}</span>
                 <div style="display: flex; align-items: center; gap: 8px;">
-                    <input type="number" step="0.5" min="0.5" max="10" value="${ex.increment}" 
+                    <input type="number" step="0.5" min="0" max="20" value="${getIncrement(ex)}" 
                            data-inc-ex="${ex.id}" class="form-input" 
-                           style="width: 80px; min-height: 40px; padding: 6px; text-align: center; font-size: 16px;">
-                    <span style="font-size: 14px; font-weight: 700; color: var(--text-muted);">KG</span>
+                           style="width: 80px; min-height: 40px; padding: 6px; text-align: center; font-size: calc(16px * var(--ts, 1));">
+                    <span style="font-size: calc(14px * var(--ts, 1)); font-weight: 700; color: var(--text-muted);">KG</span>
                 </div>
             `;
             const input = row.querySelector('input');
             input.addEventListener('change', (e) => {
                 const val = parseFloat(e.target.value);
-                if (!isNaN(val) && val > 0) {
+                if (!isNaN(val) && val >= 0) {
                     store.updateExercise(ex.id, { increment: val });
                 }
             });

@@ -13,7 +13,7 @@
     <link rel="manifest" href="manifest.webmanifest">
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%23000'/><text x='50' y='65' font-size='48' font-weight='900' fill='%2338bdf8' text-anchor='middle'>SS</text></svg>">
     
-    <link rel="stylesheet" href="css/styles.css?v=4.0">
+    <link rel="stylesheet" href="css/styles.css?v=4.1">
 </head>
 <body>
     <div id="app">
@@ -23,7 +23,7 @@
                 <div style="display: flex; align-items: center; gap: 8px;">
                     <span class="app-subtitle">Novice Linear Progression</span>
                     <span id="header-sync-badge" class="sync-pill syncing">DB: SYNCING</span>
-                    <span class="sync-pill app-version-label">v4.0</span>
+                    <span class="sync-pill app-version-label">v4.1</span>
                 </div>
                 <h1 class="app-title">STARTING STRENGTH</h1>
             </div>
@@ -44,51 +44,48 @@
             <!-- 1. HOME SCREEN                             -->
             <!-- ========================================== -->
             <section id="view-home" class="view-section active">
-                <!-- Training Progress / Volume Overview -->
-                <div class="card card-highlight">
-                    <div class="card-title">
-                        <span>TRAINING OVERVIEW</span>
-                        <span id="home-next-badge" class="history-volume-badge">NEXT: WORKOUT A</span>
-                    </div>
-                    <div class="info-grid">
-                        <div class="info-item">
-                            <div class="info-label">This Week's Volume</div>
-                            <div id="home-weekly-volume" class="info-val text-green">0 KG</div>
-                        </div>
-                        <div class="info-item">
-                            <div class="info-label">Last Workout</div>
-                            <div id="home-last-workout" class="info-val">None yet</div>
-                        </div>
-                        <div class="info-item">
-                            <div class="info-label">Last Session Date</div>
-                            <div id="home-last-date" class="info-val text-muted">-</div>
-                        </div>
-                        <div class="info-item">
-                            <div class="info-label">Total Volume Lifted</div>
-                            <div id="home-total-volume" class="info-val text-blue">0 KG</div>
-                        </div>
-                    </div>
-                </div>
+                <!-- Routine tabs -->
+                <div id="home-routine-tabs" class="fx-tabs" role="tablist" aria-label="Routines"></div>
 
-                <!-- Giant Next Workout Launch Buttons -->
-                <div style="margin-top: 10px; margin-bottom: 24px;">
-                    <div id="home-routine-buttons">
-                        <!-- One start button per routine, populated by JS -->
+                <!-- Selected routine: exercises with thumbnails -->
+                <div class="fx-card">
+                    <div class="fx-card-head">
+                        <div>
+                            <div class="fx-card-title">
+                                <span id="home-routine-name">Workout A</span>
+                                <span id="home-next-badge" class="fx-tag">NEXT UP</span>
+                            </div>
+                            <div id="home-routine-meta" class="fx-card-meta">Est. 30m, 3 exercises</div>
+                        </div>
+                        <button id="btn-home-edit-routine" class="fx-link-btn">Edit</button>
                     </div>
-                    <button id="btn-open-library" class="btn btn-secondary" data-open-library>
-                        ✏️ EDIT ROUTINES &amp; EXERCISES
+                    <div id="home-routine-exercises" class="fx-ex-list"></div>
+                    <button id="btn-open-library" class="fx-add-row" data-open-library>
+                        <span class="fx-add-plus">+</span>
+                        <span>Routines &amp; exercise library</span>
                     </button>
                 </div>
 
-                <!-- Current Working Weights Summary -->
-                <div class="card">
-                    <div class="card-title">
-                        <span>SUGGESTED NEXT WEIGHTS</span>
-                        <span class="text-muted" style="font-size: calc(11px * var(--ts, 1)); font-weight: 800;">STARTING STRENGTH</span>
+                <!-- Small stats line -->
+                <div class="fx-stats">
+                    <div class="fx-stat">
+                        <div class="fx-stat-label">This week</div>
+                        <div id="home-weekly-volume" class="fx-stat-val">0 KG</div>
                     </div>
-                    <div id="home-weights-summary" class="history-exercises-summary">
-                        <!-- Populated by JS -->
+                    <div class="fx-stat">
+                        <div class="fx-stat-label">Last workout</div>
+                        <div id="home-last-workout" class="fx-stat-val">None yet</div>
+                        <div id="home-last-date" class="fx-stat-sub">-</div>
                     </div>
+                    <div class="fx-stat">
+                        <div class="fx-stat-label">All time</div>
+                        <div id="home-total-volume" class="fx-stat-val">0 KG</div>
+                    </div>
+                </div>
+
+                <div class="fx-dock-spacer"></div>
+                <div class="fx-dock fx-dock-home">
+                    <button id="btn-home-start" class="fx-primary">Start Workout</button>
                 </div>
             </section>
 
@@ -96,23 +93,23 @@
             <!-- 2. ACTIVE WORKOUT SCREEN                   -->
             <!-- ========================================== -->
             <section id="view-workout" class="view-section">
-                <!-- Active Workout Header & Breadcrumb -->
-                <div class="active-workout-header">
-                    <div>
-                        <span id="active-workout-name" class="history-volume-badge">WORKOUT A</span>
-                        <div id="active-exercise-progress-text" style="font-weight: 800; font-size: calc(14px * var(--ts, 1)); margin-top: 4px; color: var(--text-muted);">
-                            Exercise 1 of 3
-                        </div>
+                <!-- Top bar -->
+                <div class="fx-topbar">
+                    <button id="btn-workout-close" class="fx-round" aria-label="Back to home (workout stays open)">✕</button>
+                    <div class="fx-topbar-title">
+                        <span id="active-workout-name">WORKOUT A</span>
+                        <span id="active-exercise-progress-text">Exercise 1 of 3</span>
                     </div>
-                    <div class="workout-header-actions">
-                        <button id="btn-edit-current-exercise" class="btn-header-action" style="min-height: 38px; font-size: calc(13px * var(--ts, 1));" aria-label="Edit this exercise">
-                            ✏️ EDIT
-                        </button>
-                        <button id="btn-substitute-exercise" class="btn-header-action" style="min-height: 38px; font-size: calc(13px * var(--ts, 1));">
-                            <span>⇄</span> SWAP
-                        </button>
-                    </div>
+                    <button id="btn-open-text-size-workout" class="fx-round fx-round-text" data-open-text-size aria-label="Theme and text size">A<small>A</small></button>
+                    <button id="btn-substitute-exercise" class="fx-round" aria-label="Swap exercise">⇄</button>
+                    <button id="btn-workout-menu" class="fx-round" aria-label="More options">⋯</button>
                 </div>
+
+                <!-- Demo graphic -->
+                <div id="active-ex-demo" class="fx-demo" style="display: none;"></div>
+
+                <!-- One segment per exercise; tap to jump -->
+                <div id="workout-ex-strip" class="fx-progress" aria-label="Exercises in this workout"></div>
 
                 <!-- Deload Suggestion Banner (If 3 consecutive failures) -->
                 <div id="workout-deload-banner" class="alert-banner" style="display: none;">
@@ -120,120 +117,64 @@
                     <div id="workout-deload-text" class="alert-body">
                         3 failed sessions detected. Recommended 10% deload to rebuild momentum.
                     </div>
-                    <button id="btn-accept-deload" class="btn btn-secondary" style="margin-top: 8px; margin-bottom: 0; min-height: 44px; font-size: calc(14px * var(--ts, 1));">
+                    <button id="btn-accept-deload" class="btn btn-secondary" style="margin-top: 8px; margin-bottom: 0;">
                         ACCEPT DELOAD (-10%)
                     </button>
                 </div>
 
-                <!-- Exercise overview: every exercise in this workout, tap to jump -->
-                <div id="workout-ex-strip" class="wk-strip" aria-label="Exercises in this workout"></div>
-
-                <!-- Exercise Focus Card (Single Exercise at a time) -->
-                <div id="active-exercise-card" class="exercise-focus-card">
-                    <div class="wk-ex-head">
-                        <h2 id="active-ex-name" class="exercise-title">SQUAT</h2>
-                        <div id="active-set-badge" class="set-indicator-badge">SET 1 OF 3</div>
-                        <button id="btn-toggle-demo" class="btn-demo-toggle" style="display: none;">HIDE DEMO</button>
+                <div id="active-exercise-card" class="fx-ex">
+                    <h2 id="active-ex-name" class="fx-ex-name">Squat</h2>
+                    <div class="fx-pills">
+                        <button id="btn-rest-pill" class="fx-pill" aria-label="Change rest time">⏱ Rest <b id="rest-pill-val">03:00</b></button>
+                        <span id="active-set-badge" class="fx-pill fx-pill-plain">0 of 3 done</span>
+                    </div>
+                    <div id="active-suggested-banner" class="fx-hint">
+                        <span id="active-suggested-label"></span>
+                        <button id="btn-apply-suggested" class="fx-link-btn" style="display: none;">Use</button>
+                        <div id="active-suggested-reason" class="fx-hint-sub"></div>
                     </div>
 
-                    <!-- Exercise demo GIF / video + form notes -->
-                    <div id="active-ex-demo" class="active-demo-wrap" style="display: none;"></div>
-
-                    <!-- Suggested weight / where this session starts from -->
-                    <div id="active-suggested-banner" class="suggested-weight-banner">
-                        <div class="suggested-weight-top">
-                            <span id="active-suggested-label" class="suggested-weight-badge">💡 SUGGESTED: 40 KG</span>
-                            <button id="btn-apply-suggested" class="btn-apply-suggested" style="display: none;">USE SUGGESTED</button>
+                    <!-- Sets -->
+                    <div class="fx-table" role="table" aria-label="Sets">
+                        <div class="fx-row fx-head" role="row">
+                            <span role="columnheader">Set</span>
+                            <span role="columnheader">Kgs</span>
+                            <span role="columnheader">Reps</span>
+                            <span role="columnheader" aria-label="Done"></span>
                         </div>
-                        <div id="active-suggested-reason" class="suggested-weight-reason"></div>
-                    </div>
-
-                    <!-- Set log table: Set | Previous | kg | Reps | done -->
-                    <div class="set-table" role="table" aria-label="Sets">
-                        <div class="set-table-head" role="row">
-                            <span role="columnheader">SET</span>
-                            <span role="columnheader">PREVIOUS</span>
-                            <span role="columnheader">KG</span>
-                            <span role="columnheader">REPS</span>
-                            <span role="columnheader" aria-label="Done">✓</span>
-                        </div>
-                        <div id="active-sets-matrix" class="set-table-body">
-                            <!-- One row per set -->
+                        <div id="active-sets-matrix"></div>
+                        <div class="fx-row fx-ghost">
+                            <button id="btn-add-working-set" class="fx-ghost-btn" aria-label="Add a set">+</button>
+                            <button id="btn-add-warmup-set" class="fx-ghost-btn fx-ghost-warm">+ Warm-up</button>
+                            <span></span>
+                            <button id="btn-remove-set" class="fx-ghost-btn fx-ghost-del">Delete</button>
                         </div>
                     </div>
-                    <div class="set-add-row">
-                        <button id="btn-add-warmup-set" class="btn-set-add">+ WARM-UP SET</button>
-                        <button id="btn-add-working-set" class="btn-set-add">+ ADD SET</button>
-                    </div>
 
-                    <!-- Selected set editor -->
-                    <div class="set-editor">
-                        <div class="set-editor-top">
-                            <span id="active-set-editor-title" class="set-editor-title">SET 1</span>
-                            <span class="set-editor-actions">
-                                <button id="btn-toggle-set-warmup" class="btn-set-mini">MAKE WARM-UP</button>
-                                <button id="btn-remove-set" class="btn-set-mini btn-set-mini-danger" aria-label="Remove this set">REMOVE</button>
-                            </span>
-                        </div>
-
-                        <div class="giant-weight-container" id="container-weight-click" title="Tap to type a weight">
-                            <span id="active-weight-num" class="giant-weight-display">100.0</span>
-                            <span class="giant-weight-unit">KG</span>
-                            <div class="tap-to-edit-hint">TAP NUMBER TO TYPE A WEIGHT</div>
-                        </div>
-                        <div class="weight-adjust-row">
-                            <button id="btn-weight-minus-25" class="btn-adjust">- 2.5</button>
-                            <button id="btn-weight-minus-1" class="btn-adjust">- 1</button>
-                            <button id="btn-weight-plus-1" class="btn-adjust">+ 1</button>
-                            <button id="btn-weight-plus-25" class="btn-adjust">+ 2.5</button>
-                        </div>
-
-                        <div class="rep-control-container">
-                            <div class="rep-control-label">
-                                <div class="rep-control-title">REPS</div>
-                                <div id="active-target-reps-text" class="rep-control-target">Target: 5 reps</div>
-                            </div>
-                            <div class="rep-stepper">
-                                <button id="btn-rep-minus" class="btn-step" aria-label="Decrease reps">-</button>
-                                <span id="active-rep-val" class="rep-value-display">5</span>
-                                <button id="btn-rep-plus" class="btn-step" aria-label="Increase reps">+</button>
-                            </div>
-                        </div>
-
-                        <button id="btn-complete-set" class="btn btn-complete-set">✓ LOG SET</button>
-                    </div>
-
-                    <!-- Previous Session Info -->
-                    <div class="previous-session-box">
-                        <div class="prev-title">LAST TIME</div>
-                        <div id="active-prev-performance" class="prev-detail">
-                            None recorded (First session)
-                        </div>
+                    <div class="fx-last">
+                        <span class="fx-last-label">Last time</span>
+                        <span id="active-prev-performance">–</span>
                     </div>
                 </div>
 
-                <!-- Warmup Sets Calculator (Collapsible) -->
-                <div class="warmup-container">
-                    <div id="btn-toggle-warmup" class="warmup-header">
-                        <span style="font-weight: 800; font-size: calc(14px * var(--ts, 1));">WARM-UP CALCULATOR</span>
-                        <span id="warmup-toggle-arrow">▼</span>
-                    </div>
-                    <div id="warmup-list" class="warmup-list" style="display: none;">
-                        <!-- Calculated warmup sets -->
-                    </div>
-                </div>
+                <div class="fx-dock-spacer fx-dock-spacer-tall"></div>
 
-                <!-- Bottom Exercise Navigation and Finish -->
-                <div class="workout-nav-row">
-                    <button id="btn-prev-exercise" class="btn-nav-exercise">◀ PREV EXERCISE</button>
-                    <button id="btn-next-exercise" class="btn-nav-exercise">NEXT EXERCISE ▶</button>
+                <!-- Bottom dock: rest bar + main button -->
+                <div class="fx-dock">
+                    <div id="rest-bar" class="fx-rest" style="display: none;">
+                        <div id="rest-bar-fill" class="fx-rest-fill"></div>
+                        <button id="btn-timer-minus15" class="fx-rest-adj">−15s</button>
+                        <div class="fx-rest-time">
+                            <span id="modal-rest-timer-display">00:00</span>
+                            <span class="fx-rest-label">Rest</span>
+                        </div>
+                        <button id="btn-timer-plus15" class="fx-rest-adj">+15s</button>
+                    </div>
+                    <div class="fx-dock-row">
+                        <button id="btn-open-set-editor" class="fx-square" aria-label="Adjust weight and reps">±</button>
+                        <button id="btn-complete-set" class="fx-primary">Log Set</button>
+                    </div>
                 </div>
-                <button id="btn-add-exercise-to-workout" class="btn btn-secondary" style="margin-top: 14px;">
-                    + ADD EXERCISE TO THIS WORKOUT
-                </button>
-                <button id="btn-finish-workout" class="btn btn-secondary" style="margin-top: 4px; border-color: var(--accent-green); color: var(--accent-green);">
-                    FINISH &amp; SAVE WORKOUT
-                </button>
             </section>
 
             <!-- ========================================== -->
@@ -544,29 +485,65 @@
             </div>
         </div>
 
-        <!-- Rest Timer Pop-up Modal -->
-        <div id="modal-rest-timer" class="modal-backdrop hidden">
-            <div class="modal-content" style="text-align: center; border-color: var(--accent-blue);">
-                <div class="modal-title" style="justify-content: center; font-size: calc(20px * var(--ts, 1)); color: var(--text-muted); margin-bottom: 8px;">
-                    <span>⏱️ REST INTERVAL</span>
+        <!-- Set editor (weight & reps for the selected set) -->
+        <div id="modal-set-editor" class="modal-backdrop fx-sheet-backdrop hidden">
+            <div class="modal-content fx-sheet">
+                <div class="modal-title">
+                    <span id="active-set-editor-title">SET 1</span>
+                    <button class="btn-modal-close" data-close="modal-set-editor">&times;</button>
                 </div>
-                <div id="modal-timer-next-preview" style="font-size: calc(16px * var(--ts, 1)); font-weight: 800; color: var(--accent-blue); margin-bottom: 12px;">
-                    Next: SQUAT &bull; Set 2 of 3 (100 KG)
+                <div class="giant-weight-container" id="container-weight-click" title="Tap to type a weight">
+                    <span id="active-weight-num" class="giant-weight-display">0</span>
+                    <span class="giant-weight-unit">KG</span>
+                    <div class="tap-to-edit-hint">Tap the number to type a weight</div>
                 </div>
-                <div id="modal-rest-timer-display" class="rest-timer-display" style="font-size: calc(68px * var(--ts, 1)); margin: 8px 0 16px; letter-spacing: 2px;">
-                    03:00
+                <div class="weight-adjust-row">
+                    <button id="btn-weight-minus-25" class="btn-adjust">- 2.5</button>
+                    <button id="btn-weight-minus-1" class="btn-adjust">- 1</button>
+                    <button id="btn-weight-plus-1" class="btn-adjust">+ 1</button>
+                    <button id="btn-weight-plus-25" class="btn-adjust">+ 2.5</button>
                 </div>
-                <div class="rest-timer-controls" style="margin-bottom: 14px; gap: 10px;">
-                    <button id="btn-modal-timer-plus30" class="btn-timer-action" style="min-height: 52px; font-size: calc(16px * var(--ts, 1));">
-                        +30 SECONDS
-                    </button>
-                    <button id="btn-modal-timer-toggle" class="btn-timer-action text-blue" style="min-height: 52px; font-size: calc(16px * var(--ts, 1));">
-                        PAUSE
-                    </button>
+                <div class="rep-control-container">
+                    <div class="rep-control-label">
+                        <div class="rep-control-title">REPS</div>
+                        <div id="active-target-reps-text" class="rep-control-target">Target: 5 reps</div>
+                    </div>
+                    <div class="rep-stepper">
+                        <button id="btn-rep-minus" class="btn-step" aria-label="Decrease reps">-</button>
+                        <span id="active-rep-val" class="rep-value-display">5</span>
+                        <button id="btn-rep-plus" class="btn-step" aria-label="Increase reps">+</button>
+                    </div>
                 </div>
-                <button id="btn-modal-timer-skip" class="btn btn-primary" style="min-height: 52px; font-size: calc(17px * var(--ts, 1)); margin-bottom: 0;">
-                    SKIP REST
-                </button>
+                <button id="btn-toggle-set-warmup" class="btn btn-secondary">MAKE WARM-UP</button>
+                <button class="btn btn-primary" data-close="modal-set-editor">DONE</button>
+            </div>
+        </div>
+
+        <!-- Workout options -->
+        <div id="modal-workout-menu" class="modal-backdrop fx-sheet-backdrop hidden">
+            <div class="modal-content fx-sheet">
+                <div class="modal-title">
+                    <span>WORKOUT OPTIONS</span>
+                    <button class="btn-modal-close" data-close="modal-workout-menu">&times;</button>
+                </div>
+                <div class="fx-menu">
+                    <button id="btn-edit-current-exercise" class="fx-menu-item" data-menu-close>✏️ Edit this exercise (GIF, notes, sets)</button>
+                    <button id="btn-add-exercise-to-workout" class="fx-menu-item" data-menu-close>＋ Add an exercise to this workout</button>
+                    <button id="btn-toggle-demo" class="fx-menu-item" data-menu-close>Hide demo</button>
+                    <div class="fx-menu-pair">
+                        <button id="btn-prev-exercise" class="fx-menu-item" data-menu-close>◀ Previous exercise</button>
+                        <button id="btn-next-exercise" class="fx-menu-item" data-menu-close>Next exercise ▶</button>
+                    </div>
+                </div>
+                <div class="warmup-container">
+                    <div id="btn-toggle-warmup" class="warmup-header">
+                        <span style="font-weight: 800;">Warm-up calculator</span>
+                        <span id="warmup-toggle-arrow">▼</span>
+                    </div>
+                    <div id="warmup-list" class="warmup-list" style="display: none;"></div>
+                </div>
+                <button id="btn-finish-workout" class="btn btn-success" data-menu-close style="margin-top: 12px;">FINISH &amp; SAVE WORKOUT</button>
+                <button class="btn btn-secondary" data-close="modal-workout-menu">CLOSE</button>
             </div>
         </div>
 
@@ -657,7 +634,7 @@
                 <!-- Database Sync (Supabase) -->
                 <div class="card" style="margin-bottom: 18px; padding: 14px;">
                     <div class="card-title" style="font-size: calc(16px * var(--ts, 1));">DATABASE SYNC (SUPABASE)</div>
-                    <div style="font-size: calc(13px * var(--ts, 1)); font-weight: 700; color: var(--text-muted); margin-bottom: 6px;">App version: <span class="app-version-label">v4.0</span></div>
+                    <div style="font-size: calc(13px * var(--ts, 1)); font-weight: 700; color: var(--text-muted); margin-bottom: 6px;">App version: <span class="app-version-label">v4.1</span></div>
                     <div id="settings-db-status" style="font-size: calc(13px * var(--ts, 1)); font-weight: 700; color: var(--text-muted); margin-bottom: 10px;">
                         Checking database connection...
                     </div>
@@ -716,6 +693,6 @@
     </div>
 
     <!-- Scripts -->
-    <script type="module" src="js/app.js?v=4.0"></script>
+    <script type="module" src="js/app.js?v=4.1"></script>
 </body>
 </html>
